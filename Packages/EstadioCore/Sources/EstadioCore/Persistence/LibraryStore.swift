@@ -33,6 +33,7 @@ public final class LibraryStore {
     private let epgCache: any EPGCaching
     private let defaults: UserDefaults
     private let epgTTL: TimeInterval = 25 * 60
+    private var isLoadingLocalState = false
 
     private enum Keys {
         static let servers = "estadio.servers"
@@ -320,6 +321,8 @@ public final class LibraryStore {
     }
 
     private func loadLocalState() {
+        isLoadingLocalState = true
+        defer { isLoadingLocalState = false }
         if let data = try? Data(contentsOf: serversFileURL),
            let decoded = try? JSONDecoder().decode([XtreamServer].self, from: data) {
             servers = decoded
@@ -373,6 +376,7 @@ public final class LibraryStore {
     }
 
     private func persistLocalState() {
+        guard !isLoadingLocalState else { return }
         persistServersFile()
         defaults.set(activeServerID?.uuidString, forKey: Keys.activeServerID)
         defaults.set(orderedFavoriteIDs, forKey: Keys.favorites)

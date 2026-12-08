@@ -4,15 +4,20 @@ import EstadioCore
 
 struct SettingsView: View {
     @Environment(LibraryStore.self) private var store
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showingNewServer = false
     @State private var editingServer: XtreamServer?
     @State private var showingResetConfirm = false
     @State private var isUnlocked = false
+    @State private var isAuthenticating = false
 
     var body: some View {
         Group {
             if store.requireAuthForSettings && !isUnlocked {
                 lockedView
+                    .task {
+                        authenticateUser()
+                    }
             } else {
                 settingsList
             }
@@ -26,6 +31,11 @@ struct SettingsView: View {
         }
         .onDisappear {
             if store.requireAuthForSettings {
+                isUnlocked = false
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase != .active && store.requireAuthForSettings {
                 isUnlocked = false
             }
         }
@@ -178,14 +188,18 @@ struct SettingsView: View {
     }
 
     private func authenticateUser() {
+        guard !isAuthenticating else { return }
+        isAuthenticating = true
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            isAuthenticating = false
             isUnlocked = true
             return
         }
         context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Acceder a la configuración de servidores Xtream") { success, _ in
             Task { @MainActor in
+                isAuthenticating = false
                 if success {
                     isUnlocked = true
                 }

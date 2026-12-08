@@ -152,6 +152,11 @@ struct EstadioCoreTests {
 
         store.isAntiSpoilerEnabled = true
         #expect(store.displayProgramTitle(for: ch1.streamID) == "Modo Anti-Spoiler activo")
+
+        store.requireAuthForSettings = true
+        let reloadedStore = LibraryStore(client: MockXtreamService(), credentials: InMemoryCredentialStore(), defaults: defaults)
+        #expect(reloadedStore.requireAuthForSettings == true)
+        #expect(reloadedStore.isAntiSpoilerEnabled == true)
     }
 }
 

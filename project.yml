@@ -35,8 +35,8 @@ targets:
         embed: true
     settings:
       base:
-        MARKETING_VERSION: "1.3.1"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "1.3.2"
+        CURRENT_PROJECT_VERSION: "10"
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: EstadioTV/Resources/EstadioTV.entitlements
         INFOPLIST_KEY_CFBundleDisplayName: "Estadio TV"
@@ -46,6 +46,7 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UIBackgroundModes: "audio"
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
+        INFOPLIST_KEY_NSFaceIDUsageDescription: "Protege el acceso a la configuración de servidores Xtream y datos locales de Estadio TV."
         INFOPLIST_KEY_NSAppTransportSecurity: '{"NSAllowsArbitraryLoads": true}'
         PRODUCT_BUNDLE_IDENTIFIER: com.estadiotv.app
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -67,8 +68,8 @@ targets:
         product: EstadioCore
     settings:
       base:
-        MARKETING_VERSION: "1.3.1"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "1.3.2"
+        CURRENT_PROJECT_VERSION: "10"
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: EstadioWidget/Resources/EstadioWidget.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.estadiotv.app.widget
