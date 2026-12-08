@@ -1,0 +1,26 @@
+# Xcode / Swift
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+.build/
+xcuserdata/
+*.ipa
+*.xcarchive
+*.dSYM
+Config.local.xcconfig
+*.p12
+*.mobileprovision
+
+# Web / Env
+node_modules/
+dist/
+build/
+.env
+.env.local
+.env.*.local
+
+# Privado / Agente / Sistema
+.DS_Store
+AGENTS.md
+.agent/
+build_local/

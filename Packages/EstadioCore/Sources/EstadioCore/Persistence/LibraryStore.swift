@@ -1,0 +1,252 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+public final class LibraryStore {
+    public private(set) var servers: [XtreamServer] = []
+    public var activeServerID: UUID?
+    public private(set) var categories: [LiveCategory] = []
+    public private(set) var channels: [LiveChannel] = []
+    public private(set) var epgByStreamID: [Int: [EPGProgram]] = [:]
+    public private(set) var favoriteStreamIDs: Set<Int> = []
+    public private(set) var recentStreamIDs: [Int] = []
+    public private(set) var hiddenCategoryIDs: Set<String> = []
+    public private(set) var accountInfo: XtreamUserInfo?
+    public var bufferProfile: BufferProfile = .maximumStability {
+        didSet { persistLocalState() }
+    }
+    public private(set) var isLoading = false
+    public var lastError: String?
+
+    private let client: any XtreamServicing
+    private let credentials: any CredentialStoring
+    private let epgCache: any EPGCaching
+    private let defaults: UserDefaults
+    private let epgTTL: TimeInterval = 25 * 60
+
+    private enum Keys {
+        static let servers = "estadio.servers"
+        static let activeServerID = "estadio.activeServerID"
+        static let favorites = "estadio.favorites"
+        static let recents = "estadio.recents"
+        static let hiddenCategories = "estadio.hiddenCategories"
+        static let bufferProfile = "estadio.bufferProfile"
+    }
+
+    public init(
+        client: any XtreamServicing = XtreamClient(),
+        credentials: any CredentialStoring = KeychainStore(),
+        epgCache: any EPGCaching = DiskEPGCache(),
+        defaults: UserDefaults = .standard
+    ) {
+        self.client = client
+        self.credentials = credentials
+        self.epgCache = epgCache
+        self.defaults = defaults
+        loadLocalState()
+    }
+
+    public var activeServer: XtreamServer? {
+        guard let activeServerID else { return servers.first }
+        return servers.first(where: { $0.id == activeServerID }) ?? servers.first
+    }
+
+    public var visibleCategories: [LiveCategory] {
+        categories.filter { !hiddenCategoryIDs.contains($0.id) }
+    }
+
+    public var visibleChannels: [LiveChannel] {
+        channels.filter { !hiddenCategoryIDs.contains($0.categoryID) }
+    }
+
+    public var favoriteChannels: [LiveChannel] {
+        visibleChannels.filter { favoriteStreamIDs.contains($0.streamID) }
+    }
+
+    public var recentChannels: [LiveChannel] {
+        recentStreamIDs.compactMap { id in
+            visibleChannels.first(where: { $0.streamID == id })
+        }
+    }
+
+    /// Devuelve el penúltimo canal visto distinto al actual para alternar con 1 toque.
+    public func previousChannel(excluding currentStreamID: Int) -> LiveChannel? {
+        guard let previousID = recentStreamIDs.first(where: { $0 != currentStreamID }) else {
+            return nil
+        }
+        return visibleChannels.first(where: { $0.streamID == previousID })
+    }
+
+    // MARK: - Servidores
+
+    public func addOrUpdateServer(_ server: XtreamServer, password: String) throws {
+        try credentials.savePassword(password, forServerID: server.id)
+        if let index = servers.firstIndex(where: { $0.id == server.id }) {
+            servers[index] = server
+        } else {
+            servers.append(server)
+        }
+        if activeServerID == nil {
+            activeServerID = server.id
+        }
+        persistLocalState()
+    }
+
+    public func removeServer(id: UUID) throws {
+        try credentials.deletePassword(forServerID: id)
+        servers.removeAll { $0.id == id }
+        if activeServerID == id {
+            activeServerID = servers.first?.id
+            categories = []
+            channels = []
+            epgByStreamID = [:]
+            accountInfo = nil
+        }
+        persistLocalState()
+    }
+
+    public func selectServer(id: UUID) {
+        activeServerID = id
+        persistLocalState()
+    }
+
+    public func password(for server: XtreamServer) -> String? {
+        try? credentials.loadPassword(forServerID: server.id)
+    }
+
+    // MARK: - Sincronización Live TV & EPG
+
+    public func refreshActiveServer(passwordOverride: String? = nil) async {
+        guard let server = activeServer else { return }
+        guard let password = passwordOverride ?? (try? credentials.loadPassword(forServerID: server.id)) else {
+            lastError = "Falta la contraseña del servidor seleccionado."
+            return
+        }
+
+        isLoading = true
+        lastError = nil
+        defer { isLoading = false }
+
+        do {
+            async let authTask = client.authenticate(server: server, password: password)
+            async let categoriesTask = client.fetchLiveCategories(server: server, password: password)
+            async let channelsTask = client.fetchLiveChannels(server: server, password: password, categoryID: nil)
+
+            let (auth, fetchedCategories, fetchedChannels) = try await (authTask, categoriesTask, channelsTask)
+            accountInfo = auth.userInfo
+            categories = fetchedCategories
+            channels = fetchedChannels
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    public func loadShortEPG(for streamID: Int, forceRefresh: Bool = false, passwordOverride: String? = nil) async {
+        if !forceRefresh, let cached = await epgCache.loadEntry(for: streamID), !cached.isExpired(ttl: epgTTL) {
+            epgByStreamID[streamID] = cached.programs
+            return
+        }
+        guard let server = activeServer,
+              let password = passwordOverride ?? (try? credentials.loadPassword(forServerID: server.id)) else {
+            return
+        }
+        if let programs = try? await client.fetchShortEPG(server: server, password: password, streamID: streamID, limit: 6) {
+            epgByStreamID[streamID] = programs
+            await epgCache.saveEntry(CachedEPGEntry(programs: programs), for: streamID)
+        }
+    }
+
+    public func currentProgram(for streamID: Int, at date: Date = .now) -> EPGProgram? {
+        epgByStreamID[streamID]?.first { $0.isLive(at: date) }
+    }
+
+    // MARK: - Favoritos, Recientes y Categorías ocultas
+
+    public func toggleFavorite(streamID: Int) {
+        if favoriteStreamIDs.contains(streamID) {
+            favoriteStreamIDs.remove(streamID)
+        } else {
+            favoriteStreamIDs.insert(streamID)
+        }
+        persistLocalState()
+    }
+
+    public func markAsWatched(streamID: Int) {
+        recentStreamIDs.removeAll { $0 == streamID }
+        recentStreamIDs.insert(streamID, at: 0)
+        if recentStreamIDs.count > 20 {
+            recentStreamIDs = Array(recentStreamIDs.prefix(20))
+        }
+        persistLocalState()
+    }
+
+    public func toggleCategoryVisibility(categoryID: String) {
+        if hiddenCategoryIDs.contains(categoryID) {
+            hiddenCategoryIDs.remove(categoryID)
+        } else {
+            hiddenCategoryIDs.insert(categoryID)
+        }
+        persistLocalState()
+    }
+
+    public func clearEPGCache() async {
+        epgByStreamID = [:]
+        await epgCache.clearAll()
+    }
+
+    public func resetAllLocalData() async {
+        for server in servers {
+            try? credentials.deletePassword(forServerID: server.id)
+        }
+        servers = []
+        activeServerID = nil
+        categories = []
+        channels = []
+        epgByStreamID = [:]
+        favoriteStreamIDs = []
+        recentStreamIDs = []
+        hiddenCategoryIDs = []
+        accountInfo = nil
+        lastError = nil
+        await epgCache.clearAll()
+        persistLocalState()
+    }
+
+    // MARK: - Persistencia
+
+    private func loadLocalState() {
+        if let data = defaults.data(forKey: Keys.servers),
+           let decoded = try? JSONDecoder().decode([XtreamServer].self, from: data) {
+            servers = decoded
+        }
+        if let rawID = defaults.string(forKey: Keys.activeServerID),
+           let uuid = UUID(uuidString: rawID) {
+            activeServerID = uuid
+        }
+        if let favArray = defaults.array(forKey: Keys.favorites) as? [Int] {
+            favoriteStreamIDs = Set(favArray)
+        }
+        if let recArray = defaults.array(forKey: Keys.recents) as? [Int] {
+            recentStreamIDs = recArray
+        }
+        if let hiddenArray = defaults.array(forKey: Keys.hiddenCategories) as? [String] {
+            hiddenCategoryIDs = Set(hiddenArray)
+        }
+        if let rawProfile = defaults.string(forKey: Keys.bufferProfile),
+           let profile = BufferProfile(rawValue: rawProfile) {
+            bufferProfile = profile
+        }
+    }
+
+    private func persistLocalState() {
+        if let data = try? JSONEncoder().encode(servers) {
+            defaults.set(data, forKey: Keys.servers)
+        }
+        defaults.set(activeServerID?.uuidString, forKey: Keys.activeServerID)
+        defaults.set(Array(favoriteStreamIDs), forKey: Keys.favorites)
+        defaults.set(recentStreamIDs, forKey: Keys.recents)
+        defaults.set(Array(hiddenCategoryIDs), forKey: Keys.hiddenCategories)
+        defaults.set(bufferProfile.rawValue, forKey: Keys.bufferProfile)
+    }
+}

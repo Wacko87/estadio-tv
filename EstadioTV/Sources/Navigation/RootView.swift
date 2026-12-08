@@ -1,0 +1,144 @@
+import SwiftUI
+import EstadioCore
+
+enum AppSection: String, CaseIterable, Identifiable, Hashable {
+    case live = "En Directo"
+    case epg = "Guía EPG"
+    case favorites = "Favoritos"
+    case settings = "Ajustes"
+
+    var id: String { rawValue }
+
+    var systemImage: String {
+        switch self {
+        case .live: "tv.fill"
+        case .epg: "calendar.day.timeline.left"
+        case .favorites: "star.fill"
+        case .settings: "gearshape.fill"
+        }
+    }
+}
+
+struct RootView: View {
+    @Environment(LibraryStore.self) private var store
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @State private var activeSection: AppSection = .live
+    @State private var selectedCategoryID: String?
+    @State private var playingChannel: LiveChannel?
+    @State private var showingServerSetup = false
+
+    var body: some View {
+        Group {
+            if horizontalSizeClass == .regular {
+                iPadLayout
+            } else {
+                iPhoneLayout
+            }
+        }
+        .tint(EstadioTheme.liveRed)
+        .fullScreenCover(item: $playingChannel) { channel in
+            PlayerSheetView(channel: channel)
+        }
+        .sheet(isPresented: $showingServerSetup) {
+            ServerFormSheet()
+        }
+    }
+
+    private var iPhoneLayout: some View {
+        TabView(selection: $activeSection) {
+            NavigationStack {
+                LiveTVView(
+                    selectedCategoryID: $selectedCategoryID,
+                    onPlayChannel: { playingChannel = $0 },
+                    onOpenServerSetup: { showingServerSetup = true }
+                )
+            }
+            .tabItem {
+                Label(AppSection.live.rawValue, systemImage: AppSection.live.systemImage)
+            }
+            .tag(AppSection.live)
+
+            NavigationStack {
+                EPGGuideView(onPlayChannel: { playingChannel = $0 })
+            }
+            .tabItem {
+                Label(AppSection.epg.rawValue, systemImage: AppSection.epg.systemImage)
+            }
+            .tag(AppSection.epg)
+
+            NavigationStack {
+                FavoritesView(onPlayChannel: { playingChannel = $0 })
+            }
+            .tabItem {
+                Label(AppSection.favorites.rawValue, systemImage: AppSection.favorites.systemImage)
+            }
+            .tag(AppSection.favorites)
+
+            NavigationStack {
+                SettingsView()
+            }
+            .tabItem {
+                Label(AppSection.settings.rawValue, systemImage: AppSection.settings.systemImage)
+            }
+            .tag(AppSection.settings)
+        }
+    }
+
+    private var iPadLayout: some View {
+        NavigationSplitView {
+            List {
+                Section("Estadio TV") {
+                    ForEach(AppSection.allCases) { section in
+                        Button {
+                            activeSection = section
+                            if section != .live {
+                                selectedCategoryID = nil
+                            }
+                        } label: {
+                            Label(section.rawValue, systemImage: section.systemImage)
+                                .foregroundStyle(activeSection == section ? EstadioTheme.liveRed : EstadioTheme.textPrimary)
+                        }
+                        .listRowBackground(activeSection == section ? EstadioTheme.liveRed.opacity(0.15) : Color.clear)
+                    }
+                }
+
+                if !store.visibleCategories.isEmpty {
+                    Section("Categorías") {
+                        Button("Todos los canales") {
+                            activeSection = .live
+                            selectedCategoryID = nil
+                        }
+                        .foregroundStyle(activeSection == .live && selectedCategoryID == nil ? EstadioTheme.liveRed : EstadioTheme.textPrimary)
+
+                        ForEach(store.visibleCategories) { category in
+                            Button(category.name) {
+                                activeSection = .live
+                                selectedCategoryID = category.id
+                            }
+                            .foregroundStyle(activeSection == .live && selectedCategoryID == category.id ? EstadioTheme.liveRed : EstadioTheme.textPrimary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Estadio TV")
+        } detail: {
+            NavigationStack {
+                switch activeSection {
+                case .live:
+                    LiveTVView(
+                        selectedCategoryID: $selectedCategoryID,
+                        onPlayChannel: { playingChannel = $0 },
+                        onOpenServerSetup: { showingServerSetup = true }
+                    )
+                case .epg:
+                    EPGGuideView(onPlayChannel: { playingChannel = $0 })
+                case .favorites:
+                    FavoritesView(onPlayChannel: { playingChannel = $0 })
+                case .settings:
+                    SettingsView()
+                }
+            }
+        }
+    }
+}
