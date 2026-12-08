@@ -40,6 +40,7 @@ final class StreamPlayerController {
 
     private var currentURL: URL?
     private var currentBufferProfile: BufferProfile = .maximumStability
+    private var hasStartedPlaying = false
     private var retryCount = 0
     private let maxRetries = 4
 
@@ -50,6 +51,7 @@ final class StreamPlayerController {
     func play(url: URL, bufferProfile: BufferProfile = .maximumStability) {
         currentURL = url
         currentBufferProfile = bufferProfile
+        hasStartedPlaying = false
         retryCount = 0
         configureAudioSession()
         startNetworkMonitor()
@@ -163,6 +165,7 @@ final class StreamPlayerController {
         case .playing:
             stallWatchdogTask?.cancel()
             stallWatchdogTask = nil
+            hasStartedPlaying = true
             retryCount = 0
             state = .playing
         case .waitingToPlayAtSpecifiedRate:
@@ -180,8 +183,9 @@ final class StreamPlayerController {
 
     private func scheduleStallRecovery() {
         stallWatchdogTask?.cancel()
+        let timeoutSeconds: Int = hasStartedPlaying ? 8 : 25
         stallWatchdogTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(8))
+            try? await Task.sleep(for: .seconds(timeoutSeconds))
             guard !Task.isCancelled, let self else { return }
             if self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate {
                 self.triggerReconnect(reason: "Tiempo de espera agotado al recuperar el directo.")
