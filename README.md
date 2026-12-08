@@ -5,6 +5,8 @@
 
   **Reproductor IPTV nativo para iPhone e iPad enfocado 100 % en TV en directo y deportes sobre Xtream Codes.**
 
+  [🌐 Ver web del proyecto (GitHub Pages)](https://wacko87.github.io/estadio-tv/)
+
   ![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)
   ![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-0A84FF?style=flat-square&logo=apple&logoColor=white)
   ![Platforms](https://img.shields.io/badge/iOS%20%7C%20iPadOS-17.0%2B-1C1C1E?style=flat-square)
