@@ -37,6 +37,8 @@ final class StreamPlayerController {
     private(set) var selectedAudioTrackID: String?
     private(set) var subtitleTracks: [MediaTrackOption] = []
     private(set) var selectedSubtitleTrackID: String?
+    private(set) var sleepTimerTargetDate: Date?
+    private(set) var liveDelaySeconds: TimeInterval = 0
     var isMuted: Bool = false {
         didSet { player.isMuted = isMuted }
     }
@@ -49,6 +51,8 @@ final class StreamPlayerController {
     private var stalledObserver: NSObjectProtocol?
     private var failedToEndObserver: NSObjectProtocol?
     private var stallWatchdogTask: Task<Void, Never>?
+    private var sleepTimerTask: Task<Void, Never>?
+    private var delayTask: Task<Void, Never>?
     private var pathMonitor: NWPathMonitor?
 
     private var currentURL: URL?
@@ -66,6 +70,9 @@ final class StreamPlayerController {
         currentBufferProfile = bufferProfile
         hasStartedPlaying = false
         isVideoReadyForDisplay = false
+        liveDelaySeconds = 0
+        delayTask?.cancel()
+        delayTask = nil
         retryCount = 0
         configureAudioSession()
         configureRemoteCommands()
@@ -93,6 +100,12 @@ final class StreamPlayerController {
 
     func stop() {
         cleanupObservers()
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        sleepTimerTargetDate = nil
+        delayTask?.cancel()
+        delayTask = nil
+        liveDelaySeconds = 0
         pathMonitor?.cancel()
         pathMonitor = nil
         currentURL = nil
@@ -175,6 +188,48 @@ final class StreamPlayerController {
         }
         stallWatchdogTask?.cancel()
         stallWatchdogTask = nil
+    }
+
+    func setSleepTimer(until targetDate: Date?, onExpired: @escaping @MainActor () -> Void) {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+        sleepTimerTargetDate = targetDate
+        guard let targetDate else { return }
+
+        let interval = max(targetDate.timeIntervalSinceNow, 1)
+        sleepTimerTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(interval))
+            guard !Task.isCancelled, let self else { return }
+            self.sleepTimerTargetDate = nil
+            onExpired()
+        }
+    }
+
+    func applyLiveDelay(seconds: TimeInterval) {
+        delayTask?.cancel()
+        delayTask = nil
+
+        let delta = seconds - liveDelaySeconds
+        liveDelaySeconds = seconds
+
+        if seconds == 0 {
+            if let item = player.currentItem,
+               let range = item.seekableTimeRanges.last?.timeRangeValue {
+                let liveEdge = CMTimeAdd(range.start, range.duration)
+                player.seek(to: liveEdge)
+            }
+            player.play()
+            return
+        }
+
+        if delta > 0 {
+            player.pause()
+            delayTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(delta))
+                guard !Task.isCancelled, let self else { return }
+                self.player.play()
+            }
+        }
     }
 
     private func startStream(url: URL) {

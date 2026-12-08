@@ -14,11 +14,15 @@ public final class LibraryStore {
     public private(set) var recentStreamIDs: [Int] = []
     public private(set) var hiddenCategoryIDs: Set<String> = []
     public private(set) var backupStreamIDsByChannel: [Int: [Int]] = [:]
+    public private(set) var momentBookmarks: [MomentBookmark] = []
     public private(set) var accountInfo: XtreamUserInfo?
     public var bufferProfile: BufferProfile = .maximumStability {
         didSet { persistLocalState() }
     }
     public var requireAuthForSettings: Bool = false {
+        didSet { persistLocalState() }
+    }
+    public var isAntiSpoilerEnabled: Bool = false {
         didSet { persistLocalState() }
     }
     public private(set) var isLoading = false
@@ -39,6 +43,8 @@ public final class LibraryStore {
         static let bufferProfile = "estadio.bufferProfile"
         static let requireAuthForSettings = "estadio.requireAuthForSettings"
         static let backupChannels = "estadio.backupChannels"
+        static let antiSpoiler = "estadio.antiSpoiler"
+        static let moments = "estadio.moments"
     }
 
     public init(
@@ -168,7 +174,33 @@ public final class LibraryStore {
     }
 
     public func currentProgram(for streamID: Int, at date: Date = .now) -> EPGProgram? {
-        epgByStreamID[streamID]?.first { $0.isLive(at: date) }
+        guard !isAntiSpoilerEnabled else { return nil }
+        return epgByStreamID[streamID]?.first { $0.isLive(at: date) }
+    }
+
+    public func displayProgramTitle(for streamID: Int, at date: Date = .now) -> String? {
+        if isAntiSpoilerEnabled {
+            return "Modo Anti-Spoiler activo"
+        }
+        return currentProgram(for: streamID, at: date)?.title
+    }
+
+    public func addMomentBookmark(channel: LiveChannel, programTitle: String?) {
+        let item = MomentBookmark(
+            streamID: channel.streamID,
+            channelName: channel.name,
+            programTitle: isAntiSpoilerEnabled ? nil : programTitle
+        )
+        momentBookmarks.insert(item, at: 0)
+        if momentBookmarks.count > 50 {
+            momentBookmarks = Array(momentBookmarks.prefix(50))
+        }
+        persistLocalState()
+    }
+
+    public func removeMomentBookmark(id: UUID) {
+        momentBookmarks.removeAll { $0.id == id }
+        persistLocalState()
     }
 
     // MARK: - Favoritos, Recientes y Categorías ocultas
@@ -271,6 +303,7 @@ public final class LibraryStore {
         recentStreamIDs = []
         hiddenCategoryIDs = []
         backupStreamIDsByChannel = [:]
+        momentBookmarks = []
         accountInfo = nil
         lastError = nil
         await epgCache.clearAll()
@@ -314,9 +347,14 @@ public final class LibraryStore {
             bufferProfile = profile
         }
         requireAuthForSettings = defaults.bool(forKey: Keys.requireAuthForSettings)
+        isAntiSpoilerEnabled = defaults.bool(forKey: Keys.antiSpoiler)
         if let rawBackups = defaults.data(forKey: Keys.backupChannels),
            let decoded = try? JSONDecoder().decode([Int: [Int]].self, from: rawBackups) {
             backupStreamIDsByChannel = decoded
+        }
+        if let rawMoments = defaults.data(forKey: Keys.moments),
+           let decodedMoments = try? JSONDecoder().decode([MomentBookmark].self, from: rawMoments) {
+            momentBookmarks = decodedMoments
         }
         syncWidgetSnapshot()
     }
@@ -342,8 +380,12 @@ public final class LibraryStore {
         defaults.set(Array(hiddenCategoryIDs), forKey: Keys.hiddenCategories)
         defaults.set(bufferProfile.rawValue, forKey: Keys.bufferProfile)
         defaults.set(requireAuthForSettings, forKey: Keys.requireAuthForSettings)
+        defaults.set(isAntiSpoilerEnabled, forKey: Keys.antiSpoiler)
         if let encodedBackups = try? JSONEncoder().encode(backupStreamIDsByChannel) {
             defaults.set(encodedBackups, forKey: Keys.backupChannels)
+        }
+        if let encodedMoments = try? JSONEncoder().encode(momentBookmarks) {
+            defaults.set(encodedMoments, forKey: Keys.moments)
         }
         syncWidgetSnapshot()
     }

@@ -49,6 +49,44 @@ struct FavoritesView: View {
                         }
                     }
 
+                    if !store.momentBookmarks.isEmpty {
+                        Section("Momentos guardados") {
+                            ForEach(store.momentBookmarks) { moment in
+                                HStack(spacing: 12) {
+                                    Image(systemName: "bookmark.fill")
+                                        .foregroundStyle(EstadioTheme.gold)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(moment.channelName)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(EstadioTheme.textPrimary)
+                                        Text("\(moment.timestamp.formatted(date: .omitted, time: .standard)) • \(moment.programTitle ?? "Directo")")
+                                            .font(.caption.monospacedDigit())
+                                            .foregroundStyle(EstadioTheme.textSecondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer()
+                                    if let channel = store.channels.first(where: { $0.streamID == moment.streamID }) {
+                                        Button {
+                                            onPlayChannel(channel)
+                                        } label: {
+                                            Image(systemName: "play.circle.fill")
+                                                .font(.title3)
+                                                .foregroundStyle(EstadioTheme.liveRed)
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .padding(.vertical, 4)
+                                .listRowBackground(EstadioTheme.surface)
+                            }
+                            .onDelete { offsets in
+                                for idx in offsets {
+                                    store.removeMomentBookmark(id: store.momentBookmarks[idx].id)
+                                }
+                            }
+                        }
+                    }
+
                     if !store.favoriteChannels.isEmpty {
                         Section("Canales favoritos") {
                             ForEach(store.favoriteChannels) { channel in

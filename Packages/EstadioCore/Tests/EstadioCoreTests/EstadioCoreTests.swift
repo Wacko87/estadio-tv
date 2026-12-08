@@ -145,6 +145,13 @@ struct EstadioCoreTests {
         let ch1 = LiveChannel(streamID: 101, name: "Estadio 1", categoryID: "1")
         store.setBackupChannels([102], for: ch1.streamID)
         #expect(store.backupChannels(for: ch1).map(\.streamID) == [102])
+
+        store.addMomentBookmark(channel: ch1, programTitle: "Gol Minuto 88")
+        #expect(store.momentBookmarks.count == 1)
+        #expect(store.momentBookmarks.first?.programTitle == "Gol Minuto 88")
+
+        store.isAntiSpoilerEnabled = true
+        #expect(store.displayProgramTitle(for: ch1.streamID) == "Modo Anti-Spoiler activo")
     }
 }
 

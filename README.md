@@ -11,7 +11,7 @@
   ![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-0A84FF?style=flat-square&logo=apple&logoColor=white)
   ![Platforms](https://img.shields.io/badge/iOS%20%7C%20iPadOS-17.0%2B-1C1C1E?style=flat-square)
   ![Xtream Codes](https://img.shields.io/badge/API-Xtream%20Codes-DC2626?style=flat-square)
-  ![Version](https://img.shields.io/badge/Release-v1.2.0-22C55E?style=flat-square)
+  ![Version](https://img.shields.io/badge/Release-v1.3.0-22C55E?style=flat-square)
 </div>
 
 ---
@@ -40,6 +40,7 @@
   - **Salto automático a canal espejo:** vinculación manual o detección automática de canales de respaldo si el principal cae (`HTTP 503`).
   - **Recordatorios EPG, Modo Radio y Swipe A ↔ B:** avisos 5 min antes del partido, modo audio con pantalla bloqueada (`MPNowPlayingInfoCenter`) y cambio rápido entre los 2 últimos canales deslizando.
   - **Live Activity & Widget:** seguimiento del partido en Dynamic Island y Pantalla de Bloqueo + widget *En directo ahora* (`estadiotv://`).
+  - **Agenda de Hoy, Anti-Spoiler, Sleep Timer y Delay:** cartelera cronológica del día, modo Anti-Spoiler, apagado automático al terminar el partido, retardo manual (`+5/+10/+20 s`) y marcador de jugadas clave.
   - **Multivista 2x en iPad:** reproduce dos partidos simultáneamente lado a lado y alterna el audio activo tocando cada pantalla.
   - **Picture-in-Picture (PiP)** y **AirPlay** nativos (`AVAudioSession` en modo `.playback`).
 - **Guía EPG con caché local:** Parrilla horaria *Ahora y Siguiente* con barra de progreso en vivo y caché en disco (`DiskEPGCache`, TTL 25 min).

@@ -498,6 +498,77 @@ struct PlayerSheetView: View {
                 }
 
                 Button {
+                    let title = store.currentProgram(for: primaryChannel.streamID)?.title
+                    store.addMomentBookmark(channel: primaryChannel, programTitle: title)
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        failoverBannerText = "Momento guardado • \(Date.now.formatted(date: .omitted, time: .standard))"
+                    }
+                    Task {
+                        try? await Task.sleep(for: .seconds(2.5))
+                        await MainActor.run {
+                            withAnimation { failoverBannerText = nil }
+                        }
+                    }
+                    scheduleHUDHide()
+                } label: {
+                    Image(systemName: "bookmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel("Guardar momento")
+
+                Menu {
+                    Section("Temporizador de apagado") {
+                        if let current = store.currentProgram(for: primaryChannel.streamID), current.end > .now {
+                            Button("Al terminar este partido") {
+                                primaryController.setSleepTimer(until: current.end) {
+                                    onClose()
+                                }
+                            }
+                        }
+                        Button("En 30 minutos") {
+                            primaryController.setSleepTimer(until: .now.addingTimeInterval(30 * 60)) {
+                                onClose()
+                            }
+                        }
+                        Button("En 60 minutos") {
+                            primaryController.setSleepTimer(until: .now.addingTimeInterval(60 * 60)) {
+                                onClose()
+                            }
+                        }
+                        if primaryController.sleepTimerTargetDate != nil {
+                            Button("Desactivar temporizador", role: .destructive) {
+                                primaryController.setSleepTimer(until: nil) {}
+                            }
+                        }
+                    }
+
+                    Section("Sincronización (Delay)") {
+                        ForEach([0.0, 5.0, 10.0, 20.0], id: \.self) { seconds in
+                            Button {
+                                primaryController.applyLiveDelay(seconds: seconds)
+                            } label: {
+                                let label = seconds == 0 ? "Directo real (0 s)" : "Retrasar +\(Int(seconds)) s"
+                                if primaryController.liveDelaySeconds == seconds {
+                                    Label(label, systemImage: "checkmark")
+                                } else {
+                                    Text(label)
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: primaryController.sleepTimerTargetDate != nil || primaryController.liveDelaySeconds > 0 ? "timer.circle.fill" : "timer")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle((primaryController.sleepTimerTargetDate != nil || primaryController.liveDelaySeconds > 0) ? EstadioTheme.gold : .white)
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel("Temporizador y sincronización")
+
+                Button {
                     primaryController.isRadioMode.toggle()
                     primaryController.updateNowPlaying(
                         channelName: primaryChannel.name,

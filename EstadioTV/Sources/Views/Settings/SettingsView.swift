@@ -121,10 +121,12 @@ struct SettingsView: View {
                         Text(profile.displayName).tag(profile)
                     }
                 }
+                Toggle("Modo Anti-Spoiler (ocultar EPG)", isOn: $bindableStore.isAntiSpoilerEnabled)
+                    .tint(EstadioTheme.liveRed)
             } header: {
                 Text("Calidad y Estabilidad")
             } footer: {
-                Text("Un buffer mayor evita microcortes en directo; baja latencia reduce el retardo respecto a la emisión real.")
+                Text("Un buffer mayor evita microcortes en directo. El Modo Anti-Spoiler oculta títulos y descripciones de la programación.")
             }
 
             if !store.categories.isEmpty {

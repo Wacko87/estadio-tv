@@ -8,6 +8,36 @@ struct EPGGuideView: View {
     let onPlayCatchup: (LiveChannel, EPGProgram) -> Void
 
     @State private var searchText = ""
+    @State private var mode: GuideMode = .byChannel
+
+    private enum GuideMode: String, CaseIterable, Identifiable {
+        case byChannel = "Por Canal"
+        case todayAgenda = "Agenda de Hoy"
+        var id: String { rawValue }
+    }
+
+    private struct AgendaEvent: Identifiable {
+        let id: String
+        let channel: LiveChannel
+        let program: EPGProgram
+    }
+
+    private var todayAgendaEvents: [AgendaEvent] {
+        let now = Date.now
+        let cutoff = now.addingTimeInterval(-30 * 60)
+        var events: [AgendaEvent] = []
+        for channel in store.visibleChannels {
+            let programs = store.epgByStreamID[channel.streamID] ?? []
+            for program in programs where Calendar.current.isDateInToday(program.start) && program.end > cutoff {
+                if searchText.isEmpty ||
+                    channel.name.localizedCaseInsensitiveContains(searchText) ||
+                    program.title.localizedCaseInsensitiveContains(searchText) {
+                    events.append(AgendaEvent(id: "\(channel.streamID)-\(program.id)", channel: channel, program: program))
+                }
+            }
+        }
+        return events.sorted { $0.program.start < $1.program.start }
+    }
 
     private var guideChannels: [LiveChannel] {
         let base = store.favoriteChannels.isEmpty ? store.visibleChannels : store.favoriteChannels
@@ -19,42 +49,134 @@ struct EPGGuideView: View {
 
     var body: some View {
         Group {
-            if store.visibleChannels.isEmpty {
+            if store.isAntiSpoilerEnabled {
+                ContentUnavailableView {
+                    Label("Modo Anti-Spoiler activo", systemImage: "eye.slash.fill")
+                } description: {
+                    Text("Los títulos y horarios de programación están ocultos para evitar spoilers.")
+                } actions: {
+                    Button("Desactivar Anti-Spoiler") {
+                        store.isAntiSpoilerEnabled = false
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(EstadioTheme.liveRed)
+                }
+            } else if store.visibleChannels.isEmpty {
                 ContentUnavailableView(
                     "Sin programación",
                     systemImage: "calendar.day.timeline.left",
                     description: Text("Conecta y actualiza un servidor para ver la guía EPG de tus canales.")
                 )
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(guideChannels) { channel in
-                            EPGChannelRow(
-                                channel: channel,
-                                programs: store.epgByStreamID[channel.streamID] ?? [],
-                                isReminderScheduled: { program in
-                                    reminderService.isScheduled(channelID: channel.streamID, programID: program.id)
-                                },
-                                onToggleReminder: { program in
-                                    Task { await reminderService.toggleReminder(channel: channel, program: program) }
-                                },
-                                onPlay: { onPlayChannel(channel) },
-                                onPlayCatchup: { program in onPlayCatchup(channel, program) }
-                            )
-                            .task {
-                                if store.epgByStreamID[channel.streamID] == nil {
-                                    await store.loadShortEPG(for: channel.streamID)
+                VStack(spacing: 0) {
+                    Picker("Modo de guía", selection: $mode) {
+                        ForEach(GuideMode.allCases) { item in
+                            Text(item.rawValue).tag(item)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+
+                    if mode == .byChannel {
+                        ScrollView {
+                            LazyVStack(spacing: 12) {
+                                ForEach(guideChannels) { channel in
+                                    EPGChannelRow(
+                                        channel: channel,
+                                        programs: store.epgByStreamID[channel.streamID] ?? [],
+                                        isReminderScheduled: { program in
+                                            reminderService.isScheduled(channelID: channel.streamID, programID: program.id)
+                                        },
+                                        onToggleReminder: { program in
+                                            Task { await reminderService.toggleReminder(channel: channel, program: program) }
+                                        },
+                                        onPlay: { onPlayChannel(channel) },
+                                        onPlayCatchup: { program in onPlayCatchup(channel, program) }
+                                    )
+                                    .task {
+                                        if store.epgByStreamID[channel.streamID] == nil {
+                                            await store.loadShortEPG(for: channel.streamID)
+                                        }
+                                    }
                                 }
                             }
+                            .padding(16)
+                        }
+                    } else {
+                        agendaListView
+                    }
+                }
+            }
+        }
+        .background(EstadioTheme.background.ignoresSafeArea())
+        .navigationTitle("Guía EPG")
+        .searchable(text: $searchText, prompt: "Filtrar canal o evento")
+    }
+
+    private var agendaListView: some View {
+        Group {
+            if todayAgendaEvents.isEmpty {
+                ContentUnavailableView(
+                    "Sin eventos cargados para hoy",
+                    systemImage: "sportscourt",
+                    description: Text("Desplázate por la pestaña En Directo o Por Canal para cargar la EPG de tus canales.")
+                )
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(todayAgendaEvents) { event in
+                            HStack(spacing: 12) {
+                                Text(event.program.start.formatted(date: .omitted, time: .shortened))
+                                    .font(.subheadline.monospacedDigit().weight(.bold))
+                                    .foregroundStyle(event.program.isLive() ? EstadioTheme.liveRed : EstadioTheme.textPrimary)
+                                    .frame(width: 52, alignment: .leading)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(event.program.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(EstadioTheme.textPrimary)
+                                        .lineLimit(1)
+                                    Text(event.channel.name)
+                                        .font(.caption)
+                                        .foregroundStyle(EstadioTheme.textSecondary)
+                                }
+
+                                Spacer()
+
+                                if event.program.start > .now {
+                                    let scheduled = reminderService.isScheduled(channelID: event.channel.streamID, programID: event.program.id)
+                                    Button {
+                                        Task { await reminderService.toggleReminder(channel: event.channel, program: event.program) }
+                                    } label: {
+                                        Image(systemName: scheduled ? "bell.fill" : "bell")
+                                            .foregroundStyle(scheduled ? EstadioTheme.gold : EstadioTheme.textSecondary)
+                                            .frame(width: 36, height: 36)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+
+                                Button {
+                                    onPlayChannel(event.channel)
+                                } label: {
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.title2)
+                                        .foregroundStyle(EstadioTheme.liveRed)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(12)
+                            .background(EstadioTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12)
+                                    .stroke(event.program.isLive() ? EstadioTheme.liveRed.opacity(0.6) : EstadioTheme.border, lineWidth: 1)
+                            )
                         }
                     }
                     .padding(16)
                 }
             }
         }
-        .background(EstadioTheme.background.ignoresSafeArea())
-        .navigationTitle("Guía EPG")
-        .searchable(text: $searchText, prompt: "Filtrar canal en guía")
     }
 }
 
