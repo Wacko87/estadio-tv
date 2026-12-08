@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import MediaPlayer
 import Network
 import Observation
 import EstadioCore
@@ -39,6 +40,9 @@ final class StreamPlayerController {
     var isMuted: Bool = false {
         didSet { player.isMuted = isMuted }
     }
+    var isRadioMode: Bool = false {
+        didSet { applyRadioMode() }
+    }
 
     private var statusObservation: NSKeyValueObservation?
     private var timeControlObservation: NSKeyValueObservation?
@@ -57,15 +61,34 @@ final class StreamPlayerController {
         player.automaticallyWaitsToMinimizeStalling = true
     }
 
-    func play(url: URL, bufferProfile: BufferProfile = .maximumStability) {
+    func play(url: URL, bufferProfile: BufferProfile = .maximumStability, channelName: String? = nil, programTitle: String? = nil) {
         currentURL = url
         currentBufferProfile = bufferProfile
         hasStartedPlaying = false
         isVideoReadyForDisplay = false
         retryCount = 0
         configureAudioSession()
+        configureRemoteCommands()
+        if let channelName {
+            updateNowPlaying(channelName: channelName, programTitle: programTitle)
+        }
         startNetworkMonitor()
         startStream(url: url)
+    }
+
+    func updateNowPlaying(channelName: String, programTitle: String?) {
+        #if os(iOS) || os(tvOS)
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: programTitle ?? channelName,
+            MPMediaItemPropertyArtist: channelName,
+            MPNowPlayingInfoPropertyIsLiveStream: true,
+            MPNowPlayingInfoPropertyPlaybackRate: 1.0
+        ]
+        if isRadioMode {
+            info[MPMediaItemPropertyAlbumTitle] = "Estadio TV • Modo Radio"
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        #endif
     }
 
     func stop() {
@@ -76,7 +99,40 @@ final class StreamPlayerController {
         player.pause()
         player.replaceCurrentItem(with: nil)
         isVideoReadyForDisplay = false
+        isRadioMode = false
         state = .idle
+        #if os(iOS) || os(tvOS)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        #endif
+    }
+
+    private func applyRadioMode() {
+        guard let item = player.currentItem else { return }
+        for track in item.tracks {
+            if track.assetTrack?.mediaType == .video {
+                track.isEnabled = !isRadioMode
+            }
+        }
+    }
+
+    private func configureRemoteCommands() {
+        #if os(iOS) || os(tvOS)
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.isEnabled = true
+        center.pauseCommand.isEnabled = true
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.player.play()
+            }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.player.pause()
+            }
+            return .success
+        }
+        #endif
     }
 
     private func configureAudioSession() {
@@ -209,6 +265,7 @@ final class StreamPlayerController {
         switch status {
         case .readyToPlay:
             state = .playing
+            applyRadioMode()
             Task { await refreshMediaTracks() }
         case .failed:
             triggerReconnect(reason: errorMessage ?? "No se pudo conectar con la emisión en directo.")

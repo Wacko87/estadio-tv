@@ -13,6 +13,7 @@ public final class LibraryStore {
     public var favoriteStreamIDs: Set<Int> { Set(orderedFavoriteIDs) }
     public private(set) var recentStreamIDs: [Int] = []
     public private(set) var hiddenCategoryIDs: Set<String> = []
+    public private(set) var backupStreamIDsByChannel: [Int: [Int]] = [:]
     public private(set) var accountInfo: XtreamUserInfo?
     public var bufferProfile: BufferProfile = .maximumStability {
         didSet { persistLocalState() }
@@ -37,6 +38,7 @@ public final class LibraryStore {
         static let hiddenCategories = "estadio.hiddenCategories"
         static let bufferProfile = "estadio.bufferProfile"
         static let requireAuthForSettings = "estadio.requireAuthForSettings"
+        static let backupChannels = "estadio.backupChannels"
     }
 
     public init(
@@ -202,6 +204,46 @@ public final class LibraryStore {
         persistLocalState()
     }
 
+    /// Devuelve los canales espejo configurados manualmente o sugeridos por similitud de nombre.
+    public func backupChannels(for channel: LiveChannel) -> [LiveChannel] {
+        if let manualIDs = backupStreamIDsByChannel[channel.streamID], !manualIDs.isEmpty {
+            return manualIDs.compactMap { id in
+                visibleChannels.first(where: { $0.streamID == id && $0.streamID != channel.streamID })
+            }
+        }
+        return suggestedBackupChannels(for: channel)
+    }
+
+    public func setBackupChannels(_ ids: [Int], for streamID: Int) {
+        let filtered = ids.filter { $0 != streamID }
+        if filtered.isEmpty {
+            backupStreamIDsByChannel.removeValue(forKey: streamID)
+        } else {
+            backupStreamIDsByChannel[streamID] = filtered
+        }
+        persistLocalState()
+    }
+
+    public func suggestedBackupChannels(for channel: LiveChannel) -> [LiveChannel] {
+        let baseTokens = normalizedTokens(from: channel.name)
+        guard !baseTokens.isEmpty else { return [] }
+        return visibleChannels.filter { candidate in
+            guard candidate.streamID != channel.streamID else { return false }
+            let candidateTokens = normalizedTokens(from: candidate.name)
+            return baseTokens.isSubset(of: candidateTokens) || candidateTokens.isSubset(of: baseTokens)
+        }
+        .prefix(3)
+        .map { $0 }
+    }
+
+    private func normalizedTokens(from name: String) -> Set<String> {
+        let ignored: Set<String> = ["hd", "fhd", "4k", "uhd", "sd", "tv", "1", "2", "3", "4", "5", "6", "backup"]
+        let parts = name.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { $0.count > 1 && !ignored.contains($0) }
+        return Set(parts)
+    }
+
     public func toggleCategoryVisibility(categoryID: String) {
         if hiddenCategoryIDs.contains(categoryID) {
             hiddenCategoryIDs.remove(categoryID)
@@ -228,6 +270,7 @@ public final class LibraryStore {
         orderedFavoriteIDs = []
         recentStreamIDs = []
         hiddenCategoryIDs = []
+        backupStreamIDsByChannel = [:]
         accountInfo = nil
         lastError = nil
         await epgCache.clearAll()
@@ -271,6 +314,11 @@ public final class LibraryStore {
             bufferProfile = profile
         }
         requireAuthForSettings = defaults.bool(forKey: Keys.requireAuthForSettings)
+        if let rawBackups = defaults.data(forKey: Keys.backupChannels),
+           let decoded = try? JSONDecoder().decode([Int: [Int]].self, from: rawBackups) {
+            backupStreamIDsByChannel = decoded
+        }
+        syncWidgetSnapshot()
     }
 
     private func persistServersFile() {
@@ -294,6 +342,9 @@ public final class LibraryStore {
         defaults.set(Array(hiddenCategoryIDs), forKey: Keys.hiddenCategories)
         defaults.set(bufferProfile.rawValue, forKey: Keys.bufferProfile)
         defaults.set(requireAuthForSettings, forKey: Keys.requireAuthForSettings)
+        if let encodedBackups = try? JSONEncoder().encode(backupStreamIDsByChannel) {
+            defaults.set(encodedBackups, forKey: Keys.backupChannels)
+        }
         syncWidgetSnapshot()
     }
 

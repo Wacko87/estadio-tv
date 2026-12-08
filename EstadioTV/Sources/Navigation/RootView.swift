@@ -52,6 +52,7 @@ struct RootView: View {
                     },
                     onClose: {
                         playerController.stop()
+                        LiveActivityManager.endCurrent()
                         self.playbackRequest = nil
                         isPlayerMinimized = false
                     }
@@ -73,6 +74,7 @@ struct RootView: View {
                     },
                     onClose: {
                         playerController.stop()
+                        LiveActivityManager.endCurrent()
                         self.playbackRequest = nil
                         isPlayerMinimized = false
                     }
@@ -95,6 +97,7 @@ struct RootView: View {
             playerController.stop()
         }
         playbackRequest = newReq
+        LiveActivityManager.startOrUpdate(channel: channel, program: catchup ?? store.currentProgram(for: channel.streamID))
         withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
             isPlayerMinimized = false
         }

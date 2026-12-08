@@ -1,5 +1,6 @@
 import WidgetKit
 import SwiftUI
+import ActivityKit
 import EstadioCore
 
 struct EstadioWidgetEntry: TimelineEntry {
@@ -94,7 +95,6 @@ struct EstadioWidgetView: View {
     }
 }
 
-@main
 struct EstadioLiveWidget: Widget {
     let kind = "EstadioLiveWidget"
 
@@ -105,5 +105,74 @@ struct EstadioLiveWidget: Widget {
         .configurationDisplayName("Favoritos En Directo")
         .description("Acceso rápido a tus canales deportivos favoritos.")
         .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
+struct EstadioLiveActivityWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: EstadioActivityAttributes.self) { context in
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(Color(red: 0.863, green: 0.149, blue: 0.149))
+                    .frame(width: 10, height: 10)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(context.attributes.channelName)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Text(context.state.programTitle)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1)
+                }
+                Spacer()
+                if let end = context.state.endDate, end > .now {
+                    Text(timerInterval: Date.now...end, countsDown: true)
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+            .padding(14)
+            .widgetURL(URL(string: "estadiotv://channel/\(context.attributes.streamID)"))
+            .activityBackgroundTint(Color(red: 0.035, green: 0.043, blue: 0.059))
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    Label(context.attributes.channelName, systemImage: "sportscourt.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    Text("EN VIVO")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(Color(red: 0.863, green: 0.149, blue: 0.149))
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    Text(context.state.programTitle)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+            } compactLeading: {
+                Circle()
+                    .fill(Color(red: 0.863, green: 0.149, blue: 0.149))
+                    .frame(width: 8, height: 8)
+            } compactTrailing: {
+                Text(context.attributes.channelName)
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(1)
+            } minimal: {
+                Image(systemName: "sportscourt.fill")
+                    .foregroundStyle(Color(red: 0.863, green: 0.149, blue: 0.149))
+            }
+            .widgetURL(URL(string: "estadiotv://channel/\(context.attributes.streamID)"))
+        }
+    }
+}
+
+@main
+struct EstadioWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        EstadioLiveWidget()
+        EstadioLiveActivityWidget()
     }
 }

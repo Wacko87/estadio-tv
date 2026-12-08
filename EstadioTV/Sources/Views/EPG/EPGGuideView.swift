@@ -3,6 +3,7 @@ import EstadioCore
 
 struct EPGGuideView: View {
     @Environment(LibraryStore.self) private var store
+    @Environment(MatchReminderService.self) private var reminderService
     let onPlayChannel: (LiveChannel) -> Void
     let onPlayCatchup: (LiveChannel, EPGProgram) -> Void
 
@@ -31,6 +32,12 @@ struct EPGGuideView: View {
                             EPGChannelRow(
                                 channel: channel,
                                 programs: store.epgByStreamID[channel.streamID] ?? [],
+                                isReminderScheduled: { program in
+                                    reminderService.isScheduled(channelID: channel.streamID, programID: program.id)
+                                },
+                                onToggleReminder: { program in
+                                    Task { await reminderService.toggleReminder(channel: channel, program: program) }
+                                },
                                 onPlay: { onPlayChannel(channel) },
                                 onPlayCatchup: { program in onPlayCatchup(channel, program) }
                             )
@@ -54,6 +61,8 @@ struct EPGGuideView: View {
 private struct EPGChannelRow: View {
     let channel: LiveChannel
     let programs: [EPGProgram]
+    let isReminderScheduled: (EPGProgram) -> Bool
+    let onToggleReminder: (EPGProgram) -> Void
     let onPlay: () -> Void
     let onPlayCatchup: (EPGProgram) -> Void
 
@@ -121,6 +130,20 @@ private struct EPGChannelRow: View {
                                         Label("Ver desde inicio", systemImage: "clock.arrow.circlepath")
                                             .font(.caption2.weight(.semibold))
                                             .foregroundStyle(EstadioTheme.gold)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.top, 2)
+                                } else if program.start > .now {
+                                    let scheduled = isReminderScheduled(program)
+                                    Button {
+                                        onToggleReminder(program)
+                                    } label: {
+                                        Label(
+                                            scheduled ? "Aviso activado" : "Avisarme 5 min antes",
+                                            systemImage: scheduled ? "bell.fill" : "bell"
+                                        )
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(scheduled ? EstadioTheme.gold : EstadioTheme.textSecondary)
                                     }
                                     .buttonStyle(.plain)
                                     .padding(.top, 2)

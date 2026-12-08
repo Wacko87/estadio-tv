@@ -43,6 +43,8 @@ struct PlayerSheetView: View {
 
     @State private var gestureIndicator: (icon: String, value: Double)?
     @State private var dragStartValue: Double?
+    @State private var triedBackupIDs: Set<Int> = []
+    @State private var failoverBannerText: String?
 
     init(
         request: PlaybackRequest,
@@ -101,6 +103,20 @@ struct PlayerSheetView: View {
                 .transition(.opacity)
             }
 
+            if let failoverBannerText {
+                VStack {
+                    Text(failoverBannerText)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(EstadioTheme.liveRed.opacity(0.9), in: Capsule())
+                        .padding(.top, 70)
+                    Spacer()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
             if showHUD {
                 hudOverlay
                     .transition(.opacity)
@@ -146,7 +162,13 @@ struct PlayerSheetView: View {
         .onChange(of: request.id) {
             primaryChannel = request.channel
             activeCatchupProgram = request.catchupProgram
+            triedBackupIDs = []
             startPrimaryStream(channel: request.channel, catchup: request.catchupProgram)
+        }
+        .onChange(of: primaryController.state) { _, newState in
+            if case .failed = newState {
+                attemptBackupFailover()
+            }
         }
         .onDisappear {
             hudHideTask?.cancel()
@@ -159,47 +181,72 @@ struct PlayerSheetView: View {
     private func singleVideoLayer(controller: StreamPlayerController, channel: LiveChannel) -> some View {
         GeometryReader { geo in
             ZStack {
-                NativeVideoPlayerView(
-                    player: controller.player,
-                    videoGravity: videoGravity,
-                    allowsPiP: !isMultiview,
-                    onReadyForDisplayChange: { ready in
-                        controller.isVideoReadyForDisplay = ready
+                if primaryController.isRadioMode {
+                    VStack(spacing: 14) {
+                        Image(systemName: "headphones.circle.fill")
+                            .font(.system(size: 64))
+                            .foregroundStyle(EstadioTheme.liveRed)
+                        Text("Modo Radio Activo")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white)
+                        Text("\(channel.name) • Puedes bloquear la pantalla")
+                            .font(.subheadline)
+                            .foregroundStyle(EstadioTheme.textSecondary)
                     }
-                )
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        isAspectFill.toggle()
-                    }
-                }
-                .onTapGesture {
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showHUD.toggle()
-                    }
-                    if showHUD { scheduleHUDHide() }
-                }
-                .gesture(
-                    DragGesture(minimumDistance: 24)
-                        .onChanged { value in
-                            handleVerticalDrag(value: value, width: geo.size.width, height: geo.size.height)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(EstadioTheme.background)
+                } else {
+                    NativeVideoPlayerView(
+                        player: controller.player,
+                        videoGravity: videoGravity,
+                        allowsPiP: !isMultiview,
+                        onReadyForDisplayChange: { ready in
+                            controller.isVideoReadyForDisplay = ready
                         }
-                        .onEnded { _ in
-                            dragStartValue = nil
-                            withAnimation(.easeOut(duration: 0.25)) {
-                                gestureIndicator = nil
-                            }
-                        }
-                )
-
-                statusOverlay(
-                    for: controller.state,
-                    isVideoReady: controller.isVideoReadyForDisplay,
-                    channelName: channel.name
-                )
+                    )
+                    .ignoresSafeArea()
+                }
             }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    isAspectFill.toggle()
+                }
+            }
+            .onTapGesture {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    showHUD.toggle()
+                }
+                if showHUD { scheduleHUDHide() }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 24)
+                    .onChanged { value in
+                        handleVerticalDrag(value: value, width: geo.size.width, height: geo.size.height)
+                    }
+                    .onEnded { value in
+                        dragStartValue = nil
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            gestureIndicator = nil
+                        }
+                        handleHorizontalSwipe(value: value)
+                    }
+            )
+
+            statusOverlay(
+                for: controller.state,
+                isVideoReady: controller.isVideoReadyForDisplay || primaryController.isRadioMode,
+                channelName: channel.name
+            )
         }
+    }
+
+    private func handleHorizontalSwipe(value: DragGesture.Value) {
+        let dx = value.translation.width
+        let dy = value.translation.height
+        guard abs(dx) > 80, abs(dx) > abs(dy) * 1.5, let prev = previousChannel else { return }
+        switchPrimaryChannel(to: prev)
+        scheduleHUDHide()
     }
 
     private func handleVerticalDrag(value: DragGesture.Value, width: CGFloat, height: CGFloat) {
@@ -450,6 +497,22 @@ struct PlayerSheetView: View {
                     }
                 }
 
+                Button {
+                    primaryController.isRadioMode.toggle()
+                    primaryController.updateNowPlaying(
+                        channelName: primaryChannel.name,
+                        programTitle: store.currentProgram(for: primaryChannel.streamID)?.title
+                    )
+                    scheduleHUDHide()
+                } label: {
+                    Image(systemName: primaryController.isRadioMode ? "headphones.circle.fill" : "headphones")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(primaryController.isRadioMode ? EstadioTheme.gold : .white)
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel("Modo Radio")
+
                 if !primaryController.audioTracks.isEmpty || !primaryController.subtitleTracks.isEmpty {
                     Menu {
                         if !primaryController.audioTracks.isEmpty {
@@ -630,8 +693,33 @@ struct PlayerSheetView: View {
 
         guard let url = targetURL else { return }
         store.markAsWatched(streamID: channel.streamID)
-        primaryController.play(url: url, bufferProfile: store.bufferProfile)
+        let title = catchup?.title ?? store.currentProgram(for: channel.streamID)?.title
+        primaryController.play(
+            url: url,
+            bufferProfile: store.bufferProfile,
+            channelName: channel.name,
+            programTitle: title
+        )
         updateAudioMuteState()
+    }
+
+    private func attemptBackupFailover() {
+        triedBackupIDs.insert(primaryChannel.streamID)
+        let backups = store.backupChannels(for: primaryChannel)
+        guard let nextBackup = backups.first(where: { !triedBackupIDs.contains($0.streamID) }) else {
+            return
+        }
+        triedBackupIDs.insert(nextBackup.streamID)
+        withAnimation(.easeInOut(duration: 0.25)) {
+            failoverBannerText = "Canal sin señal • Saltando a espejo: \(nextBackup.name)"
+        }
+        switchPrimaryChannel(to: nextBackup)
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            await MainActor.run {
+                withAnimation { failoverBannerText = nil }
+            }
+        }
     }
 
     private func switchPrimaryChannel(to channel: LiveChannel) {

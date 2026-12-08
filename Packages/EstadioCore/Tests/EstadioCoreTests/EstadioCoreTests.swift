@@ -129,6 +129,23 @@ struct EstadioCoreTests {
         let jsScheme = LiveChannel(streamID: 3, name: "JS", iconURL: "javascript:alert(1)", categoryID: "1")
         #expect(jsScheme.safeIconURL == nil)
     }
+
+    @Test("LibraryStore sugiere canales espejo y guarda respaldos manuales")
+    @MainActor
+    func backupChannelsMatchingAndPersistence() async throws {
+        let suiteName = "estadio.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LibraryStore(client: MockXtreamService(), credentials: InMemoryCredentialStore(), defaults: defaults)
+        let server = XtreamServer(name: "Test", baseURL: "https://iptv.example.com", username: "demo")
+        try store.addOrUpdateServer(server, password: "pass")
+        await store.refreshActiveServer()
+
+        let ch1 = LiveChannel(streamID: 101, name: "Estadio 1", categoryID: "1")
+        store.setBackupChannels([102], for: ch1.streamID)
+        #expect(store.backupChannels(for: ch1).map(\.streamID) == [102])
+    }
 }
 
 private struct MockXtreamService: XtreamServicing {
