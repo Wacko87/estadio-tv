@@ -42,6 +42,11 @@ struct LiveTVView: View {
                 .accessibilityLabel("Actualizar canales")
             }
         }
+        .task {
+            if store.channels.isEmpty && store.activeServer != nil && !store.isLoading {
+                await store.refreshActiveServer()
+            }
+        }
     }
 
     private var channelListContent: some View {
