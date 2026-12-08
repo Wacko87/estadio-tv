@@ -67,12 +67,27 @@ public struct XtreamServer: Identifiable, Codable, Sendable, Hashable {
 
     public static func normalizedBaseURL(_ raw: String) -> String {
         var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        while trimmed.hasSuffix("/") {
+        if !trimmed.lowercased().hasPrefix("http://") && !trimmed.lowercased().hasPrefix("https://") {
+            trimmed = "https://" + trimmed
+        }
+        while trimmed.hasSuffix("/") && !trimmed.lowercased().hasSuffix("://") {
             trimmed.removeLast()
         }
-        if !trimmed.lowercased().hasPrefix("http://") && !trimmed.lowercased().hasPrefix("https://") {
-            trimmed = "http://" + trimmed
-        }
         return trimmed
+    }
+
+    public static func isValidBaseURL(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let normalized = normalizedBaseURL(trimmed)
+        guard let components = URLComponents(string: normalized),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = components.host,
+              !host.isEmpty,
+              !host.contains(":") else {
+            return false
+        }
+        return true
     }
 }

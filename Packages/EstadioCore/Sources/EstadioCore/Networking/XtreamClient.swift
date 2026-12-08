@@ -31,7 +31,14 @@ public final class XtreamClient: XtreamServicing, @unchecked Sendable {
     private let session: URLSession
     private let decoder: JSONDecoder
 
-    public init(session: URLSession = .shared) {
+    public static func makeEphemeralSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: config)
+    }
+
+    public init(session: URLSession = XtreamClient.makeEphemeralSession()) {
         self.session = session
         self.decoder = JSONDecoder()
     }
@@ -108,6 +115,7 @@ public final class XtreamClient: XtreamServicing, @unchecked Sendable {
     private func request<T: Decodable>(url: URL) async throws -> T {
         var req = URLRequest(url: url)
         req.timeoutInterval = 20
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         req.setValue("EstadioTV/1.0", forHTTPHeaderField: "User-Agent")
 
         let (data, response) = try await session.data(for: req)

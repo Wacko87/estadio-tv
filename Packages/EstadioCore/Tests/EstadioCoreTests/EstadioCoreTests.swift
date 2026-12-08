@@ -13,7 +13,10 @@ struct EstadioCoreTests {
             username: "user1",
             preferredFormat: .hls
         )
-        #expect(server.baseURL == "http://demo.example.com:8080")
+        #expect(server.baseURL == "https://demo.example.com:8080")
+        #expect(XtreamServer.isValidBaseURL("demo.example.com:8080") == true)
+        #expect(XtreamServer.isValidBaseURL("javascript:alert(1)") == false)
+        #expect(XtreamServer.isValidBaseURL("http://") == false)
 
         let channel = LiveChannel(
             streamID: 4201,
@@ -21,11 +24,11 @@ struct EstadioCoreTests {
             name: "Estadio Deportes 1",
             categoryID: "10"
         )
-        let hlsURL = channel.streamURL(server: server, password: "secret")
-        #expect(hlsURL?.absoluteString == "http://demo.example.com:8080/live/user1/secret/4201.m3u8")
+        let hlsURL = channel.streamURL(server: server, password: "se/cr?et#1")
+        #expect(hlsURL?.absoluteString == "https://demo.example.com:8080/live/user1/se%2Fcr%3Fet%231/4201.m3u8")
 
         let tsURL = channel.streamURL(server: server, password: "secret", format: .mpegTS)
-        #expect(tsURL?.absoluteString == "http://demo.example.com:8080/live/user1/secret/4201.ts")
+        #expect(tsURL?.absoluteString == "https://demo.example.com:8080/live/user1/secret/4201.ts")
     }
 
     @Test("Decodifica categorías y canales con IDs mixtos Int/String")

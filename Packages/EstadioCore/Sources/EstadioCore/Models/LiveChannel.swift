@@ -103,8 +103,9 @@ public struct LiveChannel: Identifiable, Codable, Sendable, Hashable {
     /// Construye la URL de reproducción Xtream Codes para el canal.
     public func streamURL(server: XtreamServer, password: String, format: StreamFormat? = nil) -> URL? {
         let targetFormat = format ?? server.preferredFormat
-        let encodedUser = server.username.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? server.username
-        let encodedPass = password.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? password
+        let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let encodedUser = server.username.addingPercentEncoding(withAllowedCharacters: unreserved) ?? server.username
+        let encodedPass = password.addingPercentEncoding(withAllowedCharacters: unreserved) ?? password
         return URL(string: "\(server.baseURL)/live/\(encodedUser)/\(encodedPass)/\(streamID).\(targetFormat.rawValue)")
     }
 }

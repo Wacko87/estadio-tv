@@ -73,12 +73,18 @@ struct ServerFormSheet: View {
     }
 
     private func saveServer() {
+        let trimmedURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard XtreamServer.isValidBaseURL(trimmedURL) else {
+            errorMessage = "La URL del servidor no es válida. Usa un dominio o IP con http:// o https://."
+            return
+        }
+
         let serverName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = serverName.isEmpty ? "Servidor Xtream" : serverName
         let server = XtreamServer(
             id: existingServer?.id ?? UUID(),
             name: finalName,
-            baseURL: baseURL,
+            baseURL: trimmedURL,
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
             preferredFormat: preferredFormat,
             createdAt: existingServer?.createdAt ?? .now
