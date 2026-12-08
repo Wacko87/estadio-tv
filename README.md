@@ -1,41 +1,64 @@
-# Estadio TV
+<div align="center">
+  <img src="docs/media/logo-readme.png" alt="Estadio TV Logo" width="128" height="128" style="border-radius: 28px;" />
 
-**Reproductor IPTV nativo para iPhone e iPad enfocado 100 % en TV en directo y deportes sobre Xtream Codes.**
+  # Estadio TV
 
-Estadio TV está construido en **Swift 6** y **SwiftUI** con arquitectura modular (`EstadioCore`), estética oscura de alto contraste y motor de reproducción diseñado para evitar microcortes en retransmisiones en directo.
+  **Reproductor IPTV nativo para iPhone e iPad enfocado 100 % en TV en directo y deportes sobre Xtream Codes.**
+
+  ![Swift 6](https://img.shields.io/badge/Swift-6.0-F05138?style=flat-square&logo=swift&logoColor=white)
+  ![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-0A84FF?style=flat-square&logo=apple&logoColor=white)
+  ![Platforms](https://img.shields.io/badge/iOS%20%7C%20iPadOS-17.0%2B-1C1C1E?style=flat-square)
+  ![Xtream Codes](https://img.shields.io/badge/API-Xtream%20Codes-DC2626?style=flat-square)
+  ![Version](https://img.shields.io/badge/Release-v1.0.1-22C55E?style=flat-square)
+</div>
+
+---
+
+## Vistas de la aplicación
+
+| En Directo (iPhone) | Reproductor + Zapping Rápido | Guía EPG (iPad) |
+| :---: | :---: | :---: |
+| <img src="docs/media/screen-live-iphone.jpg" alt="En Directo iPhone" width="240" /> | <img src="docs/media/screen-player-zapping.jpg" alt="Reproductor con Zapping Rápido" width="420" /> | <img src="docs/media/screen-epg-ipad.jpg" alt="Guía EPG iPad" width="380" /> |
 
 ---
 
 ## Características principales
 
+- **100 % Live TV y Deportes:** Sin catálogo VOD ni distracciones; interfaz oscura OLED (`#090B0F` / `#12161F`) diseñada para el directo.
 - **Cliente Xtream Codes multi-servidor:**
-  - Gestión de múltiples servidores (`baseURL`, `username`, `password`) con almacenamiento seguro de credenciales en el **Llavero de iOS (Keychain)**.
-  - Consulta de estado de cuenta (activo, fecha de expiración, conexiones activas/máximas).
-  - Ocultación de categorías del servidor para mantener una lista limpia centrada en deportes y canales de interés.
-- **TV en directo y Guía EPG:**
-  - Vista **En Directo** con chips de categorías, búsqueda instantánea, badge `EN VIVO` y barra de progreso del programa actual.
-  - **Guía EPG** *Ahora y Siguiente* con caché local en disco (TTL de 25 minutos) para apertura instantánea.
-  - Pestaña de **Favoritos** y canales vistos recientemente.
-- **Reproductor avanzado anti-cortes:**
-  - **Perfil de estabilidad configurable** (*Estabilidad máxima 10 s*, *Equilibrado 6 s*, *Baja latencia 3 s*).
-  - **Watchdog de directo** con recuperación automática ante *stalls* y monitorización de red (`NWPathMonitor`) para reconectar tras microcortes Wi‑Fi/5G.
-  - **Zapping Rápido:** cajón lateral deslizable (Todos / Favoritos), botones Anterior/Siguiente y botón **Último canal** de un toque.
-  - **Picture-in-Picture (PiP)** y **AirPlay** nativos.
-  - **Multivista 2x en iPad:** dos partidos simultáneos lado a lado con cambio de audio en un toque.
-- **Diseño adaptable:** `TabView` en iPhone y `NavigationSplitView` en iPad.
+  - Soporte para múltiples servidores (`URL`, `usuario`, `contraseña`, formato `.m3u8` o `.ts`).
+  - Estado de cuenta en tiempo real (estado activo, fecha de expiración, conexiones activas/máximas).
+  - Ocultación de categorías no deseadas desde Ajustes.
+- **Reproductor anti-microcortes (`StreamPlayerController`):**
+  - **Perfil de buffer configurable:** *Estabilidad máxima (10 s)*, *Equilibrado (6 s)* o *Baja latencia (3 s)*.
+  - **Watchdog de directo:** recuperación automática ante congelamientos (*stalls*) y monitorización de red (`NWPathMonitor`) ante microcortes Wi‑Fi/5G.
+  - **Zapping Rápido:** cajón lateral deslizable (*Todos / Favoritos*), botones Anterior/Siguiente y botón **Último canal** en un toque.
+  - **Multivista 2x en iPad:** reproduce dos partidos simultáneamente lado a lado y alterna el audio activo tocando cada pantalla.
+  - **Picture-in-Picture (PiP)** y **AirPlay** nativos (`AVAudioSession` en modo `.playback`).
+- **Guía EPG con caché local:** Parrilla horaria *Ahora y Siguiente* con barra de progreso en vivo y caché en disco (`DiskEPGCache`, TTL 25 min).
+- **Diseño adaptable:** `TabView` nativo en iPhone y `NavigationSplitView` con categorías en iPad.
 
 ---
 
-## Arquitectura del proyecto
+## Seguridad y Privacidad
+
+- **Credenciales en Keychain:** Las contraseñas Xtream se guardan cifradas en el Llavero de iOS con `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` (sin respaldo hacia otros dispositivos).
+- **Cero caché de credenciales en red:** `XtreamClient` utiliza `URLSessionConfiguration.ephemeral` sin `URLCache` en disco.
+- **ATS acotado:** `NSAllowsLocalNetworking` + `NSAllowsArbitraryLoadsForMedia`, priorizando `https://` por defecto y validando estrictamente las URLs introducidas.
+- **Sin telemetría:** `PrivacyInfo.xcprivacy` declara `NSPrivacyTracking: false` y cero recopilación de datos.
+
+---
+
+## Arquitectura
 
 ```text
 estadio-tv/
 ├── project.yml                      # Definición XcodeGen (iOS 17+, Swift 6, Strict Concurrency)
 ├── Packages/
-│   └── EstadioCore/                 # Paquete Swift modular (reutilizable en iOS / iPadOS / futuro tvOS)
+│   └── EstadioCore/                 # Paquete Swift modular (iOS / iPadOS / futuro tvOS)
 │       ├── Sources/EstadioCore/
 │       │   ├── Models/              # XtreamServer, LiveCategory, LiveChannel, EPGProgram, BufferProfile
-│       │   ├── Networking/          # XtreamClient (player_api.php)
+│       │   ├── Networking/          # XtreamClient (player_api.php, sesión efímera)
 │       │   ├── Persistence/         # LibraryStore (@Observable), DiskEPGCache
 │       │   └── Security/            # KeychainStore
 │       └── Tests/EstadioCoreTests/  # Suite Swift Testing
@@ -43,9 +66,9 @@ estadio-tv/
     ├── Sources/
     │   ├── Navigation/              # RootView (iPhone TabView / iPad NavigationSplitView)
     │   ├── Theme/                   # EstadioTheme
-    │   └── Views/                   # Live, EPG, Favorites, Settings, Player (HUD + Zapping + Multivista)
+    │   └── Views/                   # Live, EPG, Favorites, Settings, Player
     └── Resources/
-        ├── Assets.xcassets/         # AppIcon (1024x1024) y AccentColor
+        ├── Assets.xcassets/         # AppIcon (1024x1024 RGB opaco) y AccentColor
         └── PrivacyInfo.xcprivacy    # Privacy Manifest (UserDefaults CA92.1)
 ```
 
@@ -71,6 +94,6 @@ open EstadioTV.xcodeproj
 
 ---
 
-## Aviso legal y privacidad
+## Aviso legal
 
-Estadio TV es un **reproductor técnico**. No incluye, aloja ni distribuye canales, listas ni contenido multimedia. El usuario aporta sus propias credenciales Xtream Codes y toda la información se almacena exclusivamente en el dispositivo (Keychain y `UserDefaults`), sin telemetría ni rastreadores de terceros.
+Estadio TV es un **reproductor técnico**. No incluye, aloja ni distribuye canales, listas ni contenido multimedia. El usuario aporta sus propias credenciales Xtream Codes.
