@@ -16,6 +16,9 @@ public final class LibraryStore {
     public var bufferProfile: BufferProfile = .maximumStability {
         didSet { persistLocalState() }
     }
+    public var requireAuthForSettings: Bool = false {
+        didSet { persistLocalState() }
+    }
     public private(set) var isLoading = false
     public var lastError: String?
 
@@ -32,6 +35,7 @@ public final class LibraryStore {
         static let recents = "estadio.recents"
         static let hiddenCategories = "estadio.hiddenCategories"
         static let bufferProfile = "estadio.bufferProfile"
+        static let requireAuthForSettings = "estadio.requireAuthForSettings"
     }
 
     public init(
@@ -215,10 +219,22 @@ public final class LibraryStore {
 
     // MARK: - Persistencia
 
+    private var serversFileURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("estadio-servers.json")
+    }
+
     private func loadLocalState() {
-        if let data = defaults.data(forKey: Keys.servers),
+        if let data = try? Data(contentsOf: serversFileURL),
            let decoded = try? JSONDecoder().decode([XtreamServer].self, from: data) {
             servers = decoded
+        } else if let legacyData = defaults.data(forKey: Keys.servers),
+                  let decoded = try? JSONDecoder().decode([XtreamServer].self, from: legacyData) {
+            servers = decoded
+            defaults.removeObject(forKey: Keys.servers)
+            persistServersFile()
         }
         if let rawID = defaults.string(forKey: Keys.activeServerID),
            let uuid = UUID(uuidString: rawID) {
@@ -237,16 +253,29 @@ public final class LibraryStore {
            let profile = BufferProfile(rawValue: rawProfile) {
             bufferProfile = profile
         }
+        requireAuthForSettings = defaults.bool(forKey: Keys.requireAuthForSettings)
+    }
+
+    private func persistServersFile() {
+        guard let data = try? JSONEncoder().encode(servers) else { return }
+        #if os(iOS) || os(tvOS)
+        try? data.write(to: serversFileURL, options: [.atomic, .completeFileProtection])
+        #else
+        try? data.write(to: serversFileURL, options: [.atomic])
+        #endif
+        var url = serversFileURL
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
     }
 
     private func persistLocalState() {
-        if let data = try? JSONEncoder().encode(servers) {
-            defaults.set(data, forKey: Keys.servers)
-        }
+        persistServersFile()
         defaults.set(activeServerID?.uuidString, forKey: Keys.activeServerID)
         defaults.set(Array(favoriteStreamIDs), forKey: Keys.favorites)
         defaults.set(recentStreamIDs, forKey: Keys.recents)
         defaults.set(Array(hiddenCategoryIDs), forKey: Keys.hiddenCategories)
         defaults.set(bufferProfile.rawValue, forKey: Keys.bufferProfile)
+        defaults.set(requireAuthForSettings, forKey: Keys.requireAuthForSettings)
     }
 }

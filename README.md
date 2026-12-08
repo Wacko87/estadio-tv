@@ -11,7 +11,7 @@
   ![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-0A84FF?style=flat-square&logo=apple&logoColor=white)
   ![Platforms](https://img.shields.io/badge/iOS%20%7C%20iPadOS-17.0%2B-1C1C1E?style=flat-square)
   ![Xtream Codes](https://img.shields.io/badge/API-Xtream%20Codes-DC2626?style=flat-square)
-  ![Version](https://img.shields.io/badge/Release-v1.0.1-22C55E?style=flat-square)
+  ![Version](https://img.shields.io/badge/Release-v1.0.2-22C55E?style=flat-square)
 </div>
 
 ---

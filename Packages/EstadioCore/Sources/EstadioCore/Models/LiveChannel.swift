@@ -100,6 +100,19 @@ public struct LiveChannel: Identifiable, Codable, Sendable, Hashable {
         try container.encode(hasArchive ? 1 : 0, forKey: .tvArchive)
     }
 
+    /// Devuelve la URL del icono solo si usa un esquema web seguro (`http` o `https`) y tiene host válido.
+    public var safeIconURL: URL? {
+        guard let iconURL,
+              let components = URLComponents(string: iconURL),
+              let scheme = components.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = components.host,
+              !host.isEmpty else {
+            return nil
+        }
+        return components.url
+    }
+
     /// Construye la URL de reproducción Xtream Codes para el canal.
     public func streamURL(server: XtreamServer, password: String, format: StreamFormat? = nil) -> URL? {
         let targetFormat = format ?? server.preferredFormat

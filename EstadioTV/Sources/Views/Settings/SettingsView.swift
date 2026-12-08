@@ -1,4 +1,5 @@
 import SwiftUI
+import LocalAuthentication
 import EstadioCore
 
 struct SettingsView: View {
@@ -6,8 +7,45 @@ struct SettingsView: View {
     @State private var showingNewServer = false
     @State private var editingServer: XtreamServer?
     @State private var showingResetConfirm = false
+    @State private var isUnlocked = false
 
     var body: some View {
+        Group {
+            if store.requireAuthForSettings && !isUnlocked {
+                lockedView
+            } else {
+                settingsList
+            }
+        }
+        .background(EstadioTheme.background.ignoresSafeArea())
+        .navigationTitle("Ajustes")
+        .onAppear {
+            if !store.requireAuthForSettings {
+                isUnlocked = true
+            }
+        }
+        .onDisappear {
+            if store.requireAuthForSettings {
+                isUnlocked = false
+            }
+        }
+    }
+
+    private var lockedView: some View {
+        ContentUnavailableView {
+            Label("Ajustes protegidos", systemImage: "lock.shield.fill")
+        } description: {
+            Text("Desbloquea con Face ID o el código del dispositivo para gestionar servidores y datos.")
+        } actions: {
+            Button("Desbloquear") {
+                authenticateUser()
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(EstadioTheme.liveRed)
+        }
+    }
+
+    private var settingsList: some View {
         List {
             Section("Servidores Xtream Codes") {
                 if store.servers.isEmpty {
@@ -103,6 +141,9 @@ struct SettingsView: View {
             }
 
             Section {
+                @Bindable var bindableStore = store
+                Toggle("Proteger Ajustes con Face ID / Código", isOn: $bindableStore.requireAuthForSettings)
+                    .tint(EstadioTheme.liveRed)
                 Button("Borrar caché EPG") {
                     Task { await store.clearEPGCache() }
                 }
@@ -116,8 +157,6 @@ struct SettingsView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(EstadioTheme.background.ignoresSafeArea())
-        .navigationTitle("Ajustes")
         .confirmationDialog(
             "¿Restablecer todos los datos locales?",
             isPresented: $showingResetConfirm,
@@ -133,6 +172,22 @@ struct SettingsView: View {
         }
         .sheet(item: $editingServer) { server in
             ServerFormSheet(existingServer: server)
+        }
+    }
+
+    private func authenticateUser() {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            isUnlocked = true
+            return
+        }
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Acceder a la configuración de servidores Xtream") { success, _ in
+            Task { @MainActor in
+                if success {
+                    isUnlocked = true
+                }
+            }
         }
     }
 }

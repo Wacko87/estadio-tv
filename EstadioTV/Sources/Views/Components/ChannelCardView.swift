@@ -12,7 +12,7 @@ struct ChannelCardView: View {
         HStack(spacing: 12) {
             Button(action: onPlay) {
                 HStack(spacing: 12) {
-                    ChannelLogoView(urlString: channel.iconURL, name: channel.name)
+                    ChannelLogoView(url: channel.safeIconURL, name: channel.name)
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
@@ -76,12 +76,31 @@ struct ChannelCardView: View {
 }
 
 struct ChannelLogoView: View {
-    let urlString: String?
+    let url: URL?
     let name: String
+
+    init(url: URL?, name: String) {
+        self.url = url
+        self.name = name
+    }
+
+    init(urlString: String?, name: String) {
+        if let urlString,
+           let components = URLComponents(string: urlString),
+           let scheme = components.scheme?.lowercased(),
+           scheme == "https" || scheme == "http",
+           let host = components.host,
+           !host.isEmpty {
+            self.url = components.url
+        } else {
+            self.url = nil
+        }
+        self.name = name
+    }
 
     var body: some View {
         Group {
-            if let urlString, let url = URL(string: urlString) {
+            if let url {
                 AsyncImage(url: url) { phase in
                     switch phase {
                     case .success(let image):

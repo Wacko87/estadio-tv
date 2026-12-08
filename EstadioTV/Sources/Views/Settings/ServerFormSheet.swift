@@ -18,20 +18,39 @@ struct ServerFormSheet: View {
         self.existingServer = existingServer
     }
 
+    private var identityChanged: Bool {
+        guard let existingServer else { return true }
+        let normalizedInput = XtreamServer.normalizedBaseURL(baseURL)
+        let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        return normalizedInput != existingServer.baseURL || trimmedUser != existingServer.username
+    }
+
+    private var canSave: Bool {
+        let hasURL = !baseURL.trimmingCharacters(in: .whitespaces).isEmpty
+        let hasUser = !username.trimmingCharacters(in: .whitespaces).isEmpty
+        let hasPass = !password.isEmpty || !identityChanged
+        return hasURL && hasUser && hasPass
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section("Datos del servidor Xtream Codes") {
                     TextField("Nombre (ej. Servidor Principal)", text: $name)
                         .textInputAutocapitalization(.words)
-                    TextField("URL (ej. http://servidor:8080)", text: $baseURL)
+                    TextField("URL (ej. https://servidor:8443)", text: $baseURL)
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     TextField("Usuario", text: $username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    SecureField("Contraseña", text: $password)
+                    SecureField(
+                        existingServer == nil || identityChanged
+                            ? "Contraseña"
+                            : "Contraseña (dejar vacío para mantener)",
+                        text: $password
+                    )
                 }
 
                 Section("Reproducción") {
@@ -57,7 +76,7 @@ struct ServerFormSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Guardar") { saveServer() }
-                        .disabled(baseURL.trimmingCharacters(in: .whitespaces).isEmpty || username.isEmpty || password.isEmpty)
+                        .disabled(!canSave)
                 }
             }
             .onAppear {
@@ -66,7 +85,7 @@ struct ServerFormSheet: View {
                     baseURL = existingServer.baseURL
                     username = existingServer.username
                     preferredFormat = existingServer.preferredFormat
-                    password = store.password(for: existingServer) ?? ""
+                    password = ""
                 }
             }
         }
@@ -76,6 +95,16 @@ struct ServerFormSheet: View {
         let trimmedURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard XtreamServer.isValidBaseURL(trimmedURL) else {
             errorMessage = "La URL del servidor no es válida. Usa un dominio o IP con http:// o https://."
+            return
+        }
+
+        let resolvedPassword: String
+        if !password.isEmpty {
+            resolvedPassword = password
+        } else if let existingServer, !identityChanged, let stored = store.password(for: existingServer) {
+            resolvedPassword = stored
+        } else {
+            errorMessage = "Por seguridad, vuelve a introducir la contraseña al cambiar la URL o el usuario."
             return
         }
 
@@ -91,7 +120,7 @@ struct ServerFormSheet: View {
         )
 
         do {
-            try store.addOrUpdateServer(server, password: password)
+            try store.addOrUpdateServer(server, password: resolvedPassword)
             store.selectServer(id: server.id)
             Task { await store.refreshActiveServer() }
             dismiss()

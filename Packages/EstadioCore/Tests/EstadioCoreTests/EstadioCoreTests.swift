@@ -107,6 +107,18 @@ struct EstadioCoreTests {
         #expect(loaded?.isExpired(ttl: 1_500, relativeTo: Date(timeIntervalSince1970: 2_000)) == false)
         #expect(loaded?.isExpired(ttl: 1_500, relativeTo: Date(timeIntervalSince1970: 3_000)) == true)
     }
+
+    @Test("LiveChannel.safeIconURL filtra esquemas no seguros")
+    func safeIconURLValidation() {
+        let valid = LiveChannel(streamID: 1, name: "HD", iconURL: "https://cdn.example.com/logo.png", categoryID: "1")
+        #expect(valid.safeIconURL?.absoluteString == "https://cdn.example.com/logo.png")
+
+        let fileScheme = LiveChannel(streamID: 2, name: "File", iconURL: "file:///etc/passwd", categoryID: "1")
+        #expect(fileScheme.safeIconURL == nil)
+
+        let jsScheme = LiveChannel(streamID: 3, name: "JS", iconURL: "javascript:alert(1)", categoryID: "1")
+        #expect(jsScheme.safeIconURL == nil)
+    }
 }
 
 private struct MockXtreamService: XtreamServicing {
