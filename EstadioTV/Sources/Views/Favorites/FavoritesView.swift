@@ -14,65 +14,73 @@ struct FavoritesView: View {
                     description: Text("Marca tus canales de deportes favoritos con la estrella para tenerlos siempre a mano.")
                 )
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 20) {
-                        if !store.recentChannels.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("Vistos recientemente")
-                                    .font(.title3.weight(.bold))
-                                    .foregroundStyle(EstadioTheme.textPrimary)
-
-                                ScrollView(.horizontal, showsIndicators: false) {
-                                    HStack(spacing: 12) {
-                                        ForEach(store.recentChannels) { channel in
-                                            Button {
-                                                onPlayChannel(channel)
-                                            } label: {
-                                                VStack(spacing: 8) {
-                                                    ChannelLogoView(urlString: channel.iconURL, name: channel.name)
-                                                    Text(channel.name)
-                                                        .font(.caption.weight(.medium))
-                                                        .foregroundStyle(EstadioTheme.textPrimary)
-                                                        .lineLimit(1)
-                                                }
-                                                .frame(width: 92)
-                                                .padding(10)
-                                                .background(EstadioTheme.surface, in: RoundedRectangle(cornerRadius: 12))
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: 12)
-                                                        .stroke(EstadioTheme.border, lineWidth: 1)
-                                                )
+                List {
+                    if !store.recentChannels.isEmpty {
+                        Section("Vistos recientemente") {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 12) {
+                                    ForEach(store.recentChannels) { channel in
+                                        Button {
+                                            onPlayChannel(channel)
+                                        } label: {
+                                            VStack(spacing: 8) {
+                                                ChannelLogoView(url: channel.safeIconURL, name: channel.name)
+                                                Text(channel.name)
+                                                    .font(.caption.weight(.medium))
+                                                    .foregroundStyle(EstadioTheme.textPrimary)
+                                                    .lineLimit(1)
                                             }
-                                            .buttonStyle(.plain)
+                                            .frame(width: 92)
+                                            .padding(10)
+                                            .background(EstadioTheme.surface, in: RoundedRectangle(cornerRadius: 12))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 12)
+                                                    .stroke(EstadioTheme.border, lineWidth: 1)
+                                            )
                                         }
+                                        .buttonStyle(.plain)
                                     }
                                 }
+                                .padding(.vertical, 4)
                             }
+                            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
                         }
+                    }
 
-                        if !store.favoriteChannels.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("Canales favoritos")
-                                    .font(.title3.weight(.bold))
-                                    .foregroundStyle(EstadioTheme.textPrimary)
-
-                                ForEach(store.favoriteChannels) { channel in
-                                    ChannelCardView(
-                                        channel: channel,
-                                        currentProgram: store.currentProgram(for: channel.streamID),
-                                        isFavorite: true,
-                                        onPlay: { onPlayChannel(channel) },
-                                        onToggleFavorite: { store.toggleFavorite(streamID: channel.streamID) }
-                                    )
-                                }
+                    if !store.favoriteChannels.isEmpty {
+                        Section("Canales favoritos") {
+                            ForEach(store.favoriteChannels) { channel in
+                                ChannelCardView(
+                                    channel: channel,
+                                    currentProgram: store.currentProgram(for: channel.streamID),
+                                    isFavorite: true,
+                                    onPlay: { onPlayChannel(channel) },
+                                    onToggleFavorite: { store.toggleFavorite(streamID: channel.streamID) }
+                                )
+                                .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                            }
+                            .onMove { source, destination in
+                                store.moveFavorites(from: source, to: destination)
                             }
                         }
                     }
-                    .padding(16)
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
         }
         .background(EstadioTheme.background.ignoresSafeArea())
         .navigationTitle("Favoritos")
+        .toolbar {
+            if store.favoriteChannels.count > 1 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    EditButton()
+                }
+            }
+        }
     }
 }

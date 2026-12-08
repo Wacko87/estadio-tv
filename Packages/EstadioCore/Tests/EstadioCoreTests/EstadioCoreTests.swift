@@ -29,6 +29,16 @@ struct EstadioCoreTests {
 
         let tsURL = channel.streamURL(server: server, password: "secret", format: .mpegTS)
         #expect(tsURL?.absoluteString == "https://demo.example.com:8080/live/user1/secret/4201.ts")
+
+        let archiveChannel = LiveChannel(streamID: 4202, name: "Archivo HD", categoryID: "10", hasArchive: true)
+        let catchup = archiveChannel.timeshiftURL(
+            server: server,
+            password: "secret",
+            start: Date(timeIntervalSince1970: 1_700_000_000),
+            durationMinutes: 90
+        )
+        #expect(catchup?.absoluteString.contains("/timeshift/user1/secret/90/") == true)
+        #expect(catchup?.absoluteString.hasSuffix("/4202.m3u8") == true)
     }
 
     @Test("Decodifica categorías y canales con IDs mixtos Int/String")

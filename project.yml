@@ -27,14 +27,19 @@ targets:
       - path: EstadioTV/Sources
     resources:
       - path: EstadioTV/Resources
+        excludes:
+          - "*.entitlements"
     dependencies:
       - package: EstadioCore
         product: EstadioCore
+      - target: EstadioWidget
+        embed: true
     settings:
       base:
-        MARKETING_VERSION: "1.0.2"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "1.1.0"
+        CURRENT_PROJECT_VERSION: "4"
         GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: EstadioTV/Resources/EstadioTV.entitlements
         INFOPLIST_KEY_CFBundleDisplayName: "Estadio TV"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
@@ -45,3 +50,31 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.estadiotv.app
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+    info:
+      path: EstadioTV/Info.plist
+      properties:
+        CFBundleURLTypes:
+          - CFBundleURLSchemes:
+              - estadiotv
+
+  EstadioWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: EstadioWidget/Sources
+    dependencies:
+      - package: EstadioCore
+        product: EstadioCore
+    settings:
+      base:
+        MARKETING_VERSION: "1.1.0"
+        CURRENT_PROJECT_VERSION: "4"
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_ENTITLEMENTS: EstadioWidget/Resources/EstadioWidget.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: com.estadiotv.app.widget
+    info:
+      path: EstadioWidget/Info.plist
+      properties:
+        CFBundleDisplayName: "Estadio Widget"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

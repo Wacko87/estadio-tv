@@ -16,8 +16,17 @@ final class StreamPlayerController {
         case failed(String)
     }
 
+    struct MediaTrackOption: Identifiable, Sendable, Hashable {
+        let id: String
+        let title: String
+    }
+
     let player = AVPlayer()
     private(set) var state: PlaybackState = .idle
+    private(set) var audioTracks: [MediaTrackOption] = []
+    private(set) var selectedAudioTrackID: String?
+    private(set) var subtitleTracks: [MediaTrackOption] = []
+    private(set) var selectedSubtitleTrackID: String?
     var isMuted: Bool = false {
         didSet { player.isMuted = isMuted }
     }
@@ -184,12 +193,70 @@ final class StreamPlayerController {
         switch status {
         case .readyToPlay:
             state = .playing
+            Task { await refreshMediaTracks() }
         case .failed:
             triggerReconnect(reason: errorMessage ?? "No se pudo conectar con la emisión en directo.")
         case .unknown:
             break
         @unknown default:
             break
+        }
+    }
+
+    func selectAudioTrack(id: String) {
+        guard let item = player.currentItem,
+              let index = Int(id) else { return }
+        Task {
+            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .audible),
+                  index >= 0, index < group.options.count else { return }
+            item.select(group.options[index], in: group)
+            selectedAudioTrackID = id
+        }
+    }
+
+    func selectSubtitleTrack(id: String?) {
+        guard let item = player.currentItem else { return }
+        Task {
+            guard let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) else { return }
+            if let id, let index = Int(id), index >= 0, index < group.options.count {
+                item.select(group.options[index], in: group)
+                selectedSubtitleTrackID = id
+            } else {
+                item.select(nil, in: group)
+                selectedSubtitleTrackID = nil
+            }
+        }
+    }
+
+    private func refreshMediaTracks() async {
+        guard let item = player.currentItem else { return }
+        let asset = item.asset
+        if let audioGroup = try? await asset.loadMediaSelectionGroup(for: .audible) {
+            audioTracks = audioGroup.options.enumerated().map { idx, opt in
+                MediaTrackOption(id: String(idx), title: opt.displayName)
+            }
+            let current = item.currentMediaSelection.selectedMediaOption(in: audioGroup)
+            if let current, let idx = audioGroup.options.firstIndex(of: current) {
+                selectedAudioTrackID = String(idx)
+            }
+        } else {
+            audioTracks = []
+            selectedAudioTrackID = nil
+        }
+
+        if let subGroup = try? await asset.loadMediaSelectionGroup(for: .legible) {
+            subtitleTracks = subGroup.options.enumerated().map { idx, opt in
+                MediaTrackOption(id: String(idx), title: opt.displayName)
+            }
+            let current = item.currentMediaSelection.selectedMediaOption(in: subGroup)
+            if let current, let idx = subGroup.options.firstIndex(of: current) {
+                selectedSubtitleTrackID = String(idx)
+            } else {
+                selectedSubtitleTrackID = nil
+            }
+        } else {
+            subtitleTracks = []
+            selectedSubtitleTrackID = nil
         }
     }
 

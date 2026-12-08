@@ -9,7 +9,8 @@ public final class LibraryStore {
     public private(set) var categories: [LiveCategory] = []
     public private(set) var channels: [LiveChannel] = []
     public private(set) var epgByStreamID: [Int: [EPGProgram]] = [:]
-    public private(set) var favoriteStreamIDs: Set<Int> = []
+    public private(set) var orderedFavoriteIDs: [Int] = []
+    public var favoriteStreamIDs: Set<Int> { Set(orderedFavoriteIDs) }
     public private(set) var recentStreamIDs: [Int] = []
     public private(set) var hiddenCategoryIDs: Set<String> = []
     public private(set) var accountInfo: XtreamUserInfo?
@@ -65,7 +66,9 @@ public final class LibraryStore {
     }
 
     public var favoriteChannels: [LiveChannel] {
-        visibleChannels.filter { favoriteStreamIDs.contains($0.streamID) }
+        orderedFavoriteIDs.compactMap { id in
+            visibleChannels.first(where: { $0.streamID == id })
+        }
     }
 
     public var recentChannels: [LiveChannel] {
@@ -158,6 +161,7 @@ public final class LibraryStore {
         if let programs = try? await client.fetchShortEPG(server: server, password: password, streamID: streamID, limit: 6) {
             epgByStreamID[streamID] = programs
             await epgCache.saveEntry(CachedEPGEntry(programs: programs), for: streamID)
+            syncWidgetSnapshot()
         }
     }
 
@@ -168,11 +172,24 @@ public final class LibraryStore {
     // MARK: - Favoritos, Recientes y Categorías ocultas
 
     public func toggleFavorite(streamID: Int) {
-        if favoriteStreamIDs.contains(streamID) {
-            favoriteStreamIDs.remove(streamID)
+        if let index = orderedFavoriteIDs.firstIndex(of: streamID) {
+            orderedFavoriteIDs.remove(at: index)
         } else {
-            favoriteStreamIDs.insert(streamID)
+            orderedFavoriteIDs.append(streamID)
         }
+        persistLocalState()
+    }
+
+    public func moveFavorites(from source: IndexSet, to destination: Int) {
+        var current = favoriteChannels.map(\.streamID)
+        let moving = source.sorted().map { current[$0] }
+        let adjustedDest = destination - source.filter { $0 < destination }.count
+        for index in source.sorted(by: >) {
+            current.remove(at: index)
+        }
+        current.insert(contentsOf: moving, at: min(max(adjustedDest, 0), current.count))
+        let hiddenFavs = orderedFavoriteIDs.filter { !current.contains($0) }
+        orderedFavoriteIDs = current + hiddenFavs
         persistLocalState()
     }
 
@@ -208,7 +225,7 @@ public final class LibraryStore {
         categories = []
         channels = []
         epgByStreamID = [:]
-        favoriteStreamIDs = []
+        orderedFavoriteIDs = []
         recentStreamIDs = []
         hiddenCategoryIDs = []
         accountInfo = nil
@@ -241,7 +258,7 @@ public final class LibraryStore {
             activeServerID = uuid
         }
         if let favArray = defaults.array(forKey: Keys.favorites) as? [Int] {
-            favoriteStreamIDs = Set(favArray)
+            orderedFavoriteIDs = favArray
         }
         if let recArray = defaults.array(forKey: Keys.recents) as? [Int] {
             recentStreamIDs = recArray
@@ -272,10 +289,24 @@ public final class LibraryStore {
     private func persistLocalState() {
         persistServersFile()
         defaults.set(activeServerID?.uuidString, forKey: Keys.activeServerID)
-        defaults.set(Array(favoriteStreamIDs), forKey: Keys.favorites)
+        defaults.set(orderedFavoriteIDs, forKey: Keys.favorites)
         defaults.set(recentStreamIDs, forKey: Keys.recents)
         defaults.set(Array(hiddenCategoryIDs), forKey: Keys.hiddenCategories)
         defaults.set(bufferProfile.rawValue, forKey: Keys.bufferProfile)
         defaults.set(requireAuthForSettings, forKey: Keys.requireAuthForSettings)
+        syncWidgetSnapshot()
+    }
+
+    private func syncWidgetSnapshot() {
+        let items = favoriteChannels.prefix(4).map { channel in
+            let current = currentProgram(for: channel.streamID)
+            return WidgetChannelSnapshot(
+                streamID: channel.streamID,
+                name: channel.name,
+                programTitle: current?.title,
+                programEnd: current?.end
+            )
+        }
+        WidgetSnapshotStore.save(items)
     }
 }

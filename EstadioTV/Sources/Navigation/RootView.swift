@@ -25,7 +25,7 @@ struct RootView: View {
 
     @State private var activeSection: AppSection = .live
     @State private var selectedCategoryID: String?
-    @State private var playingChannel: LiveChannel?
+    @State private var playbackRequest: PlaybackRequest?
     @State private var showingServerSetup = false
 
     var body: some View {
@@ -37,12 +37,26 @@ struct RootView: View {
             }
         }
         .tint(EstadioTheme.liveRed)
-        .fullScreenCover(item: $playingChannel) { channel in
-            PlayerSheetView(channel: channel)
+        .fullScreenCover(item: $playbackRequest) { req in
+            PlayerSheetView(request: req)
         }
         .sheet(isPresented: $showingServerSetup) {
             ServerFormSheet()
         }
+        .onOpenURL { url in
+            handleDeepLink(url)
+        }
+    }
+
+    private func handleDeepLink(_ url: URL) {
+        guard url.scheme == "estadiotv",
+              url.host == "channel",
+              let idString = url.pathComponents.dropFirst().first,
+              let streamID = Int(idString),
+              let channel = store.channels.first(where: { $0.streamID == streamID }) else {
+            return
+        }
+        playbackRequest = PlaybackRequest(channel: channel)
     }
 
     private var iPhoneLayout: some View {
@@ -50,7 +64,7 @@ struct RootView: View {
             NavigationStack {
                 LiveTVView(
                     selectedCategoryID: $selectedCategoryID,
-                    onPlayChannel: { playingChannel = $0 },
+                    onPlayChannel: { playbackRequest = PlaybackRequest(channel: $0) },
                     onOpenServerSetup: { showingServerSetup = true }
                 )
             }
@@ -60,7 +74,12 @@ struct RootView: View {
             .tag(AppSection.live)
 
             NavigationStack {
-                EPGGuideView(onPlayChannel: { playingChannel = $0 })
+                EPGGuideView(
+                    onPlayChannel: { playbackRequest = PlaybackRequest(channel: $0) },
+                    onPlayCatchup: { channel, program in
+                        playbackRequest = PlaybackRequest(channel: channel, catchupProgram: program)
+                    }
+                )
             }
             .tabItem {
                 Label(AppSection.epg.rawValue, systemImage: AppSection.epg.systemImage)
@@ -68,7 +87,7 @@ struct RootView: View {
             .tag(AppSection.epg)
 
             NavigationStack {
-                FavoritesView(onPlayChannel: { playingChannel = $0 })
+                FavoritesView(onPlayChannel: { playbackRequest = PlaybackRequest(channel: $0) })
             }
             .tabItem {
                 Label(AppSection.favorites.rawValue, systemImage: AppSection.favorites.systemImage)
@@ -128,13 +147,18 @@ struct RootView: View {
                 case .live:
                     LiveTVView(
                         selectedCategoryID: $selectedCategoryID,
-                        onPlayChannel: { playingChannel = $0 },
+                        onPlayChannel: { playbackRequest = PlaybackRequest(channel: $0) },
                         onOpenServerSetup: { showingServerSetup = true }
                     )
                 case .epg:
-                    EPGGuideView(onPlayChannel: { playingChannel = $0 })
+                    EPGGuideView(
+                        onPlayChannel: { playbackRequest = PlaybackRequest(channel: $0) },
+                        onPlayCatchup: { channel, program in
+                            playbackRequest = PlaybackRequest(channel: channel, catchupProgram: program)
+                        }
+                    )
                 case .favorites:
-                    FavoritesView(onPlayChannel: { playingChannel = $0 })
+                    FavoritesView(onPlayChannel: { playbackRequest = PlaybackRequest(channel: $0) })
                 case .settings:
                     SettingsView()
                 }

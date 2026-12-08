@@ -2,14 +2,32 @@ import SwiftUI
 import AVFoundation
 import EstadioCore
 
+struct PlaybackRequest: Identifiable, Hashable {
+    let channel: LiveChannel
+    let catchupProgram: EPGProgram?
+
+    var id: String {
+        if let catchupProgram {
+            return "\(channel.streamID)-catchup-\(catchupProgram.id)"
+        }
+        return "\(channel.streamID)-live"
+    }
+
+    init(channel: LiveChannel, catchupProgram: EPGProgram? = nil) {
+        self.channel = channel
+        self.catchupProgram = catchupProgram
+    }
+}
+
 struct PlayerSheetView: View {
     @Environment(LibraryStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    let initialChannel: LiveChannel
+    let request: PlaybackRequest
 
     @State private var primaryChannel: LiveChannel
+    @State private var activeCatchupProgram: EPGProgram?
     @State private var secondaryChannel: LiveChannel?
     @State private var primaryController = StreamPlayerController()
     @State private var secondaryController = StreamPlayerController()
@@ -22,9 +40,13 @@ struct PlayerSheetView: View {
     @State private var isAspectFill = false
     @State private var hudHideTask: Task<Void, Never>?
 
-    init(channel: LiveChannel) {
-        self.initialChannel = channel
-        _primaryChannel = State(initialValue: channel)
+    @State private var gestureIndicator: (icon: String, value: Double)?
+    @State private var dragStartValue: Double?
+
+    init(request: PlaybackRequest) {
+        self.request = request
+        _primaryChannel = State(initialValue: request.channel)
+        _activeCatchupProgram = State(initialValue: request.catchupProgram)
     }
 
     private var videoGravity: AVLayerVideoGravity {
@@ -33,6 +55,14 @@ struct PlayerSheetView: View {
 
     private var previousChannel: LiveChannel? {
         store.previousChannel(excluding: primaryChannel.streamID)
+    }
+
+    private var zappingList: [LiveChannel] {
+        let favs = store.favoriteChannels
+        if favs.contains(where: { $0.streamID == primaryChannel.streamID }) && favs.count > 1 {
+            return favs
+        }
+        return store.visibleChannels
     }
 
     var body: some View {
@@ -46,6 +76,20 @@ struct PlayerSheetView: View {
                     controller: primaryController,
                     channel: primaryChannel
                 )
+            }
+
+            if let gestureIndicator {
+                VStack(spacing: 8) {
+                    Image(systemName: gestureIndicator.icon)
+                        .font(.title2.weight(.semibold))
+                        .foregroundStyle(.white)
+                    ProgressView(value: gestureIndicator.value)
+                        .tint(EstadioTheme.liveRed)
+                        .frame(width: 90)
+                }
+                .padding(14)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                .transition(.opacity)
             }
 
             if showHUD {
@@ -85,7 +129,7 @@ struct PlayerSheetView: View {
         }
         .statusBarHidden(!showHUD)
         .task {
-            startPrimaryStream(channel: primaryChannel)
+            startPrimaryStream(channel: primaryChannel, catchup: activeCatchupProgram)
             scheduleHUDHide()
         }
         .onDisappear {
@@ -95,25 +139,64 @@ struct PlayerSheetView: View {
         }
     }
 
-    // MARK: - Capas de Vídeo
+    // MARK: - Capas de Vídeo + Gestos
 
     private func singleVideoLayer(controller: StreamPlayerController, channel: LiveChannel) -> some View {
-        ZStack {
-            NativeVideoPlayerView(
-                player: controller.player,
-                videoGravity: videoGravity,
-                allowsPiP: !isMultiview
-            )
-            .ignoresSafeArea()
-            .contentShape(Rectangle())
-            .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    showHUD.toggle()
+        GeometryReader { geo in
+            ZStack {
+                NativeVideoPlayerView(
+                    player: controller.player,
+                    videoGravity: videoGravity,
+                    allowsPiP: !isMultiview
+                )
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isAspectFill.toggle()
+                    }
                 }
-                if showHUD { scheduleHUDHide() }
-            }
+                .onTapGesture {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        showHUD.toggle()
+                    }
+                    if showHUD { scheduleHUDHide() }
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 24)
+                        .onChanged { value in
+                            handleVerticalDrag(value: value, width: geo.size.width, height: geo.size.height)
+                        }
+                        .onEnded { _ in
+                            dragStartValue = nil
+                            withAnimation(.easeOut(duration: 0.25)) {
+                                gestureIndicator = nil
+                            }
+                        }
+                )
 
-            statusOverlay(for: controller.state, channelName: channel.name)
+                statusOverlay(for: controller.state, channelName: channel.name)
+            }
+        }
+    }
+
+    private func handleVerticalDrag(value: DragGesture.Value, width: CGFloat, height: CGFloat) {
+        guard abs(value.translation.height) > abs(value.translation.width) else { return }
+        let isLeftSide = value.startLocation.x < width * 0.5
+        let delta = Double(-value.translation.height / max(height * 0.65, 200))
+
+        if isLeftSide {
+            let base = dragStartValue ?? Double(SystemDeviceControls.currentBrightness)
+            if dragStartValue == nil { dragStartValue = base }
+            let next = min(max(base + delta, 0.05), 1.0)
+            SystemDeviceControls.setBrightness(CGFloat(next))
+            gestureIndicator = ("sun.max.fill", next)
+        } else {
+            let base = dragStartValue ?? Double(AVAudioSession.sharedInstance().outputVolume)
+            if dragStartValue == nil { dragStartValue = base }
+            let next = min(max(base + delta, 0.0), 1.0)
+            SystemDeviceControls.setSystemVolume(Float(next))
+            gestureIndicator = ("speaker.wave.2.fill", next)
         }
     }
 
@@ -255,7 +338,7 @@ struct PlayerSheetView: View {
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
                 Button("Reintentar") {
-                    startPrimaryStream(channel: primaryChannel)
+                    startPrimaryStream(channel: primaryChannel, catchup: activeCatchupProgram)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(EstadioTheme.liveRed)
@@ -271,7 +354,7 @@ struct PlayerSheetView: View {
 
     private var hudOverlay: some View {
         VStack {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button {
                     primaryController.stop()
                     secondaryController.stop()
@@ -285,7 +368,7 @@ struct PlayerSheetView: View {
                 }
                 .accessibilityLabel("Cerrar reproductor")
 
-                ChannelLogoView(urlString: primaryChannel.iconURL, name: primaryChannel.name)
+                ChannelLogoView(url: primaryChannel.safeIconURL, name: primaryChannel.name)
                     .scaleEffect(0.75)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -294,15 +377,15 @@ struct PlayerSheetView: View {
                             .font(.headline)
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                        Text("EN VIVO")
+                        Text(activeCatchupProgram == nil ? "EN VIVO" : "CATCH-UP")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(EstadioTheme.liveRed, in: Capsule())
+                            .background(activeCatchupProgram == nil ? EstadioTheme.liveRed : EstadioTheme.gold, in: Capsule())
                     }
-                    if let program = store.currentProgram(for: primaryChannel.streamID) {
-                        Text(program.title)
+                    if let title = activeCatchupProgram?.title ?? store.currentProgram(for: primaryChannel.streamID)?.title {
+                        Text(title)
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.85))
                             .lineLimit(1)
@@ -323,6 +406,58 @@ struct PlayerSheetView: View {
                             .padding(.vertical, 8)
                             .background(.ultraThinMaterial, in: Capsule())
                     }
+                }
+
+                if !primaryController.audioTracks.isEmpty || !primaryController.subtitleTracks.isEmpty {
+                    Menu {
+                        if !primaryController.audioTracks.isEmpty {
+                            Section("Pista de audio") {
+                                ForEach(primaryController.audioTracks) { track in
+                                    Button {
+                                        primaryController.selectAudioTrack(id: track.id)
+                                    } label: {
+                                        if primaryController.selectedAudioTrackID == track.id {
+                                            Label(track.title, systemImage: "checkmark")
+                                        } else {
+                                            Text(track.title)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if !primaryController.subtitleTracks.isEmpty {
+                            Section("Subtítulos") {
+                                Button {
+                                    primaryController.selectSubtitleTrack(id: nil)
+                                } label: {
+                                    if primaryController.selectedSubtitleTrackID == nil {
+                                        Label("Desactivados", systemImage: "checkmark")
+                                    } else {
+                                        Text("Desactivados")
+                                    }
+                                }
+                                ForEach(primaryController.subtitleTracks) { track in
+                                    Button {
+                                        primaryController.selectSubtitleTrack(id: track.id)
+                                    } label: {
+                                        if primaryController.selectedSubtitleTrackID == track.id {
+                                            Label(track.title, systemImage: "checkmark")
+                                        } else {
+                                            Text(track.title)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "captions.bubble")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .accessibilityLabel("Audio y subtítulos")
                 }
 
                 if horizontalSizeClass == .regular {
@@ -408,7 +543,7 @@ struct PlayerSheetView: View {
                 }
 
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(EstadioTheme.liveRed)
+                    .fill(activeCatchupProgram == nil ? EstadioTheme.liveRed : EstadioTheme.gold)
                     .frame(height: 3)
 
                 Button {
@@ -436,12 +571,22 @@ struct PlayerSheetView: View {
 
     // MARK: - Acciones de reproducción
 
-    private func startPrimaryStream(channel: LiveChannel) {
+    private func startPrimaryStream(channel: LiveChannel, catchup: EPGProgram?) {
         guard let server = store.activeServer,
-              let password = store.password(for: server),
-              let url = channel.streamURL(server: server, password: password) else {
+              let password = store.password(for: server) else {
             return
         }
+
+        let targetURL: URL?
+        if let catchup {
+            let minutes = max(Int(catchup.end.timeIntervalSince(catchup.start) / 60), 30)
+            targetURL = channel.timeshiftURL(server: server, password: password, start: catchup.start, durationMinutes: minutes)
+                ?? channel.streamURL(server: server, password: password)
+        } else {
+            targetURL = channel.streamURL(server: server, password: password)
+        }
+
+        guard let url = targetURL else { return }
         store.markAsWatched(streamID: channel.streamID)
         primaryController.play(url: url, bufferProfile: store.bufferProfile)
         updateAudioMuteState()
@@ -449,7 +594,8 @@ struct PlayerSheetView: View {
 
     private func switchPrimaryChannel(to channel: LiveChannel) {
         primaryChannel = channel
-        startPrimaryStream(channel: channel)
+        activeCatchupProgram = nil
+        startPrimaryStream(channel: channel, catchup: nil)
     }
 
     private func switchSecondaryChannel(to channel: LiveChannel) {
@@ -464,7 +610,7 @@ struct PlayerSheetView: View {
     }
 
     private func stepChannel(offset: Int) {
-        let list = store.visibleChannels
+        let list = zappingList
         guard !list.isEmpty,
               let currentIndex = list.firstIndex(where: { $0.streamID == primaryChannel.streamID }) else {
             return

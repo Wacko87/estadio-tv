@@ -4,6 +4,7 @@ import EstadioCore
 struct EPGGuideView: View {
     @Environment(LibraryStore.self) private var store
     let onPlayChannel: (LiveChannel) -> Void
+    let onPlayCatchup: (LiveChannel, EPGProgram) -> Void
 
     @State private var searchText = ""
 
@@ -30,7 +31,8 @@ struct EPGGuideView: View {
                             EPGChannelRow(
                                 channel: channel,
                                 programs: store.epgByStreamID[channel.streamID] ?? [],
-                                onPlay: { onPlayChannel(channel) }
+                                onPlay: { onPlayChannel(channel) },
+                                onPlayCatchup: { program in onPlayCatchup(channel, program) }
                             )
                             .task {
                                 if store.epgByStreamID[channel.streamID] == nil {
@@ -53,6 +55,7 @@ private struct EPGChannelRow: View {
     let channel: LiveChannel
     let programs: [EPGProgram]
     let onPlay: () -> Void
+    let onPlayCatchup: (EPGProgram) -> Void
 
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -109,6 +112,18 @@ private struct EPGChannelRow: View {
                                 if isLive {
                                     ProgressView(value: program.progress())
                                         .tint(EstadioTheme.liveRed)
+                                }
+
+                                if channel.hasArchive && program.start <= .now {
+                                    Button {
+                                        onPlayCatchup(program)
+                                    } label: {
+                                        Label("Ver desde inicio", systemImage: "clock.arrow.circlepath")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(EstadioTheme.gold)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .padding(.top, 2)
                                 }
                             }
                             .frame(width: 210, alignment: .leading)

@@ -121,4 +121,24 @@ public struct LiveChannel: Identifiable, Codable, Sendable, Hashable {
         let encodedPass = password.addingPercentEncoding(withAllowedCharacters: unreserved) ?? password
         return URL(string: "\(server.baseURL)/live/\(encodedUser)/\(encodedPass)/\(streamID).\(targetFormat.rawValue)")
     }
+
+    /// Construye la URL de Catch-Up / Timeshift Xtream Codes cuando `hasArchive == true`.
+    public func timeshiftURL(
+        server: XtreamServer,
+        password: String,
+        start: Date,
+        durationMinutes: Int
+    ) -> URL? {
+        guard hasArchive, durationMinutes > 0 else { return nil }
+        let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let encodedUser = server.username.addingPercentEncoding(withAllowedCharacters: unreserved) ?? server.username
+        let encodedPass = password.addingPercentEncoding(withAllowedCharacters: unreserved) ?? password
+
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd:HH-mm"
+        let startString = formatter.string(from: start)
+
+        return URL(string: "\(server.baseURL)/timeshift/\(encodedUser)/\(encodedPass)/\(durationMinutes)/\(startString)/\(streamID).m3u8")
+    }
 }

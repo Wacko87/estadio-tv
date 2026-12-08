@@ -11,7 +11,7 @@
   ![SwiftUI](https://img.shields.io/badge/UI-SwiftUI-0A84FF?style=flat-square&logo=apple&logoColor=white)
   ![Platforms](https://img.shields.io/badge/iOS%20%7C%20iPadOS-17.0%2B-1C1C1E?style=flat-square)
   ![Xtream Codes](https://img.shields.io/badge/API-Xtream%20Codes-DC2626?style=flat-square)
-  ![Version](https://img.shields.io/badge/Release-v1.0.2-22C55E?style=flat-square)
+  ![Version](https://img.shields.io/badge/Release-v1.1.0-22C55E?style=flat-square)
 </div>
 
 ---
@@ -34,7 +34,10 @@
 - **Reproductor anti-microcortes (`StreamPlayerController`):**
   - **Perfil de buffer configurable:** *Estabilidad máxima (10 s)*, *Equilibrado (6 s)* o *Baja latencia (3 s)*.
   - **Watchdog de directo:** recuperación automática ante congelamientos (*stalls*) y monitorización de red (`NWPathMonitor`) ante microcortes Wi‑Fi/5G.
-  - **Zapping Rápido:** cajón lateral deslizable (*Todos / Favoritos*), botones Anterior/Siguiente y botón **Último canal** en un toque.
+  - **Zapping Rápido y Favoritos ordenables:** cajón lateral deslizable (*Todos / Favoritos*), reordenación *drag & drop* en Favoritos, botones Anterior/Siguiente y **Último canal** en un toque.
+  - **Pistas de Audio, Subtítulos y Gestos:** selector nativo de audio/subtítulos en directo, doble toque para relación de aspecto y arrastre vertical para brillo y volumen.
+  - **Catch-Up (Timeshift):** reproducción desde el inicio en la Guía EPG para canales con archivo (`tv_archive`).
+  - **Widget de inicio:** widget iOS/iPadOS *En directo ahora* para abrir tus favoritos con un toque (`estadiotv://`).
   - **Multivista 2x en iPad:** reproduce dos partidos simultáneamente lado a lado y alterna el audio activo tocando cada pantalla.
   - **Picture-in-Picture (PiP)** y **AirPlay** nativos (`AVAudioSession` en modo `.playback`).
 - **Guía EPG con caché local:** Parrilla horaria *Ahora y Siguiente* con barra de progreso en vivo y caché en disco (`DiskEPGCache`, TTL 25 min).
