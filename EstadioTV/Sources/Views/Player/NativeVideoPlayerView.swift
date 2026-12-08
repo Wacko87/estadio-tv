@@ -5,6 +5,11 @@ struct NativeVideoPlayerView: UIViewControllerRepresentable {
     let player: AVPlayer
     let videoGravity: AVLayerVideoGravity
     let allowsPiP: Bool
+    var onReadyForDisplayChange: ((Bool) -> Void)?
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onReadyForDisplayChange: onReadyForDisplayChange)
+    }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         let controller = AVPlayerViewController()
@@ -14,10 +19,12 @@ struct NativeVideoPlayerView: UIViewControllerRepresentable {
         controller.allowsPictureInPicturePlayback = allowsPiP
         controller.canStartPictureInPictureAutomaticallyFromInline = allowsPiP
         controller.view.backgroundColor = .black
+        context.coordinator.observe(controller)
         return controller
     }
 
     func updateUIViewController(_ uiViewController: AVPlayerViewController, context: Context) {
+        context.coordinator.onReadyForDisplayChange = onReadyForDisplayChange
         if uiViewController.player !== player {
             uiViewController.player = player
         }
@@ -25,6 +32,25 @@ struct NativeVideoPlayerView: UIViewControllerRepresentable {
             uiViewController.videoGravity = videoGravity
         }
         uiViewController.allowsPictureInPicturePlayback = allowsPiP
+    }
+
+    @MainActor
+    final class Coordinator {
+        var onReadyForDisplayChange: ((Bool) -> Void)?
+        private var observation: NSKeyValueObservation?
+
+        init(onReadyForDisplayChange: ((Bool) -> Void)?) {
+            self.onReadyForDisplayChange = onReadyForDisplayChange
+        }
+
+        func observe(_ controller: AVPlayerViewController) {
+            observation = controller.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] _, change in
+                let ready = change.newValue ?? false
+                Task { @MainActor [weak self] in
+                    self?.onReadyForDisplayChange?(ready)
+                }
+            }
+        }
     }
 }
 

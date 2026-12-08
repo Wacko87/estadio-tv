@@ -23,6 +23,15 @@ final class StreamPlayerController {
 
     let player = AVPlayer()
     private(set) var state: PlaybackState = .idle
+    var isVideoReadyForDisplay = false {
+        didSet {
+            if isVideoReadyForDisplay,
+               let item = player.currentItem,
+               item.preferredForwardBufferDuration < currentBufferProfile.forwardBufferDuration {
+                item.preferredForwardBufferDuration = currentBufferProfile.forwardBufferDuration
+            }
+        }
+    }
     private(set) var audioTracks: [MediaTrackOption] = []
     private(set) var selectedAudioTrackID: String?
     private(set) var subtitleTracks: [MediaTrackOption] = []
@@ -52,6 +61,7 @@ final class StreamPlayerController {
         currentURL = url
         currentBufferProfile = bufferProfile
         hasStartedPlaying = false
+        isVideoReadyForDisplay = false
         retryCount = 0
         configureAudioSession()
         startNetworkMonitor()
@@ -65,6 +75,7 @@ final class StreamPlayerController {
         currentURL = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
+        isVideoReadyForDisplay = false
         state = .idle
     }
 
@@ -117,7 +128,8 @@ final class StreamPlayerController {
 
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = currentBufferProfile.forwardBufferDuration
+        // Arranca con buffer corto (2 s) para mostrar vídeo rápido y sube al perfil elegido al pintar el primer frame.
+        item.preferredForwardBufferDuration = min(2.0, currentBufferProfile.forwardBufferDuration)
         item.canUseNetworkResourcesForLiveStreamingWhilePaused = true
 
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] observedItem, _ in

@@ -26,25 +26,77 @@ struct RootView: View {
     @State private var activeSection: AppSection = .live
     @State private var selectedCategoryID: String?
     @State private var playbackRequest: PlaybackRequest?
+    @State private var isPlayerMinimized = false
+    @State private var playerController = StreamPlayerController()
     @State private var showingServerSetup = false
 
     var body: some View {
-        Group {
-            if horizontalSizeClass == .regular {
-                iPadLayout
-            } else {
-                iPhoneLayout
+        ZStack(alignment: .bottomTrailing) {
+            Group {
+                if horizontalSizeClass == .regular {
+                    iPadLayout
+                } else {
+                    iPhoneLayout
+                }
             }
-        }
-        .tint(EstadioTheme.liveRed)
-        .fullScreenCover(item: $playbackRequest) { req in
-            PlayerSheetView(request: req)
+            .tint(EstadioTheme.liveRed)
+
+            if let playbackRequest, isPlayerMinimized {
+                MiniPlayerView(
+                    channel: playbackRequest.channel,
+                    controller: playerController,
+                    onExpand: {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                            isPlayerMinimized = false
+                        }
+                    },
+                    onClose: {
+                        playerController.stop()
+                        self.playbackRequest = nil
+                        isPlayerMinimized = false
+                    }
+                )
+                .frame(maxWidth: horizontalSizeClass == .regular ? 360 : .infinity)
+                .padding(.horizontal, 12)
+                .padding(.bottom, horizontalSizeClass == .regular ? 18 : 58)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if let playbackRequest, !isPlayerMinimized {
+                PlayerSheetView(
+                    request: playbackRequest,
+                    primaryController: playerController,
+                    onMinimize: {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                            isPlayerMinimized = true
+                        }
+                    },
+                    onClose: {
+                        playerController.stop()
+                        self.playbackRequest = nil
+                        isPlayerMinimized = false
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(10)
+            }
         }
         .sheet(isPresented: $showingServerSetup) {
             ServerFormSheet()
         }
         .onOpenURL { url in
             handleDeepLink(url)
+        }
+    }
+
+    private func openChannel(_ channel: LiveChannel, catchup: EPGProgram? = nil) {
+        let newReq = PlaybackRequest(channel: channel, catchupProgram: catchup)
+        if playbackRequest?.id != newReq.id {
+            playerController.stop()
+        }
+        playbackRequest = newReq
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+            isPlayerMinimized = false
         }
     }
 
@@ -56,7 +108,7 @@ struct RootView: View {
               let channel = store.channels.first(where: { $0.streamID == streamID }) else {
             return
         }
-        playbackRequest = PlaybackRequest(channel: channel)
+        openChannel(channel)
     }
 
     private var iPhoneLayout: some View {
@@ -64,7 +116,7 @@ struct RootView: View {
             NavigationStack {
                 LiveTVView(
                     selectedCategoryID: $selectedCategoryID,
-                    onPlayChannel: { playbackRequest = PlaybackRequest(channel: $0) },
+                    onPlayChannel: { openChannel($0) },
                     onOpenServerSetup: { showingServerSetup = true }
                 )
             }
@@ -75,9 +127,9 @@ struct RootView: View {
 
             NavigationStack {
                 EPGGuideView(
-                    onPlayChannel: { playbackRequest = PlaybackRequest(channel: $0) },
+                    onPlayChannel: { openChannel($0) },
                     onPlayCatchup: { channel, program in
-                        playbackRequest = PlaybackRequest(channel: channel, catchupProgram: program)
+                        openChannel(channel, catchup: program)
                     }
                 )
             }
@@ -87,7 +139,7 @@ struct RootView: View {
             .tag(AppSection.epg)
 
             NavigationStack {
-                FavoritesView(onPlayChannel: { playbackRequest = PlaybackRequest(channel: $0) })
+                FavoritesView(onPlayChannel: { openChannel($0) })
             }
             .tabItem {
                 Label(AppSection.favorites.rawValue, systemImage: AppSection.favorites.systemImage)
@@ -147,18 +199,18 @@ struct RootView: View {
                 case .live:
                     LiveTVView(
                         selectedCategoryID: $selectedCategoryID,
-                        onPlayChannel: { playbackRequest = PlaybackRequest(channel: $0) },
+                        onPlayChannel: { openChannel($0) },
                         onOpenServerSetup: { showingServerSetup = true }
                     )
                 case .epg:
                     EPGGuideView(
-                        onPlayChannel: { playbackRequest = PlaybackRequest(channel: $0) },
+                        onPlayChannel: { openChannel($0) },
                         onPlayCatchup: { channel, program in
-                            playbackRequest = PlaybackRequest(channel: channel, catchupProgram: program)
+                            openChannel(channel, catchup: program)
                         }
                     )
                 case .favorites:
-                    FavoritesView(onPlayChannel: { playbackRequest = PlaybackRequest(channel: $0) })
+                    FavoritesView(onPlayChannel: { openChannel($0) })
                 case .settings:
                     SettingsView()
                 }

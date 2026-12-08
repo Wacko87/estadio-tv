@@ -35,8 +35,8 @@ targets:
         embed: true
     settings:
       base:
-        MARKETING_VERSION: "1.1.1"
-        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "1.1.2"
+        CURRENT_PROJECT_VERSION: "6"
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: EstadioTV/Resources/EstadioTV.entitlements
         INFOPLIST_KEY_CFBundleDisplayName: "Estadio TV"
@@ -66,8 +66,8 @@ targets:
         product: EstadioCore
     settings:
       base:
-        MARKETING_VERSION: "1.1.1"
-        CURRENT_PROJECT_VERSION: "5"
+        MARKETING_VERSION: "1.1.2"
+        CURRENT_PROJECT_VERSION: "6"
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: EstadioWidget/Resources/EstadioWidget.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.estadiotv.app.widget

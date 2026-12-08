@@ -21,15 +21,16 @@ struct PlaybackRequest: Identifiable, Hashable {
 
 struct PlayerSheetView: View {
     @Environment(LibraryStore.self) private var store
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let request: PlaybackRequest
+    let primaryController: StreamPlayerController
+    let onMinimize: () -> Void
+    let onClose: () -> Void
 
     @State private var primaryChannel: LiveChannel
     @State private var activeCatchupProgram: EPGProgram?
     @State private var secondaryChannel: LiveChannel?
-    @State private var primaryController = StreamPlayerController()
     @State private var secondaryController = StreamPlayerController()
 
     @State private var isMultiview = false
@@ -43,8 +44,16 @@ struct PlayerSheetView: View {
     @State private var gestureIndicator: (icon: String, value: Double)?
     @State private var dragStartValue: Double?
 
-    init(request: PlaybackRequest) {
+    init(
+        request: PlaybackRequest,
+        primaryController: StreamPlayerController,
+        onMinimize: @escaping () -> Void,
+        onClose: @escaping () -> Void
+    ) {
         self.request = request
+        self.primaryController = primaryController
+        self.onMinimize = onMinimize
+        self.onClose = onClose
         _primaryChannel = State(initialValue: request.channel)
         _activeCatchupProgram = State(initialValue: request.catchupProgram)
     }
@@ -129,12 +138,18 @@ struct PlayerSheetView: View {
         }
         .statusBarHidden(!showHUD)
         .task {
-            startPrimaryStream(channel: primaryChannel, catchup: activeCatchupProgram)
+            if primaryController.state == .idle {
+                startPrimaryStream(channel: primaryChannel, catchup: activeCatchupProgram)
+            }
             scheduleHUDHide()
+        }
+        .onChange(of: request.id) {
+            primaryChannel = request.channel
+            activeCatchupProgram = request.catchupProgram
+            startPrimaryStream(channel: request.channel, catchup: request.catchupProgram)
         }
         .onDisappear {
             hudHideTask?.cancel()
-            primaryController.stop()
             secondaryController.stop()
         }
     }
@@ -147,7 +162,10 @@ struct PlayerSheetView: View {
                 NativeVideoPlayerView(
                     player: controller.player,
                     videoGravity: videoGravity,
-                    allowsPiP: !isMultiview
+                    allowsPiP: !isMultiview,
+                    onReadyForDisplayChange: { ready in
+                        controller.isVideoReadyForDisplay = ready
+                    }
                 )
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
@@ -175,7 +193,11 @@ struct PlayerSheetView: View {
                         }
                 )
 
-                statusOverlay(for: controller.state, channelName: channel.name)
+                statusOverlay(
+                    for: controller.state,
+                    isVideoReady: controller.isVideoReadyForDisplay,
+                    channelName: channel.name
+                )
             }
         }
     }
@@ -261,7 +283,10 @@ struct PlayerSheetView: View {
             NativeVideoPlayerView(
                 player: controller.player,
                 videoGravity: .resizeAspect,
-                allowsPiP: false
+                allowsPiP: false,
+                onReadyForDisplayChange: { ready in
+                    controller.isVideoReadyForDisplay = ready
+                }
             )
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(
@@ -277,7 +302,11 @@ struct PlayerSheetView: View {
                 scheduleHUDHide()
             }
 
-            statusOverlay(for: controller.state, channelName: channel.name)
+            statusOverlay(
+                for: controller.state,
+                isVideoReady: controller.isVideoReadyForDisplay,
+                channelName: channel.name
+            )
 
             HStack(spacing: 6) {
                 Image(systemName: isAudioActive ? "speaker.wave.2.fill" : "speaker.slash.fill")
@@ -295,7 +324,11 @@ struct PlayerSheetView: View {
     }
 
     @ViewBuilder
-    private func statusOverlay(for state: StreamPlayerController.PlaybackState, channelName: String) -> some View {
+    private func statusOverlay(
+        for state: StreamPlayerController.PlaybackState,
+        isVideoReady: Bool,
+        channelName: String
+    ) -> some View {
         switch state {
         case .connecting:
             VStack(spacing: 10) {
@@ -345,6 +378,16 @@ struct PlayerSheetView: View {
             }
             .padding(20)
             .background(.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 14))
+        case .playing where !isVideoReady:
+            VStack(spacing: 10) {
+                ProgressView()
+                    .tint(.white)
+                Text("Sincronizando imagen HD…")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white)
+            }
+            .padding(14)
+            .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
         case .idle, .playing:
             EmptyView()
         }
@@ -356,9 +399,8 @@ struct PlayerSheetView: View {
         VStack {
             HStack(spacing: 10) {
                 Button {
-                    primaryController.stop()
                     secondaryController.stop()
-                    dismiss()
+                    onMinimize()
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.headline.weight(.bold))
@@ -366,7 +408,7 @@ struct PlayerSheetView: View {
                         .frame(width: 44, height: 44)
                         .background(.ultraThinMaterial, in: Circle())
                 }
-                .accessibilityLabel("Cerrar reproductor")
+                .accessibilityLabel("Minimizar reproductor")
 
                 ChannelLogoView(url: primaryChannel.safeIconURL, name: primaryChannel.name)
                     .scaleEffect(0.75)
