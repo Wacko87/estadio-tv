@@ -2,25 +2,57 @@ import SwiftUI
 import AVFoundation
 import EstadioCore
 
+enum PlaybackSource: Hashable {
+    case xtream(LiveChannel, catchup: EPGProgram?)
+    case tdt(TDTChannel)
+}
+
 struct PlaybackRequest: Identifiable, Hashable {
-    let channel: LiveChannel
-    let catchupProgram: EPGProgram?
+    let source: PlaybackSource
 
     var id: String {
-        if let catchupProgram {
-            return "\(channel.streamID)-catchup-\(catchupProgram.id)"
+        switch source {
+        case .xtream(let channel, let catchup):
+            if let catchup {
+                return "xtream-\(channel.streamID)-catchup-\(catchup.id)"
+            }
+            return "xtream-\(channel.streamID)-live"
+        case .tdt(let channel):
+            return "tdt-\(channel.id)"
         }
-        return "\(channel.streamID)-live"
+    }
+
+    var displayName: String {
+        switch source {
+        case .xtream(let ch, _): ch.name
+        case .tdt(let ch): ch.name
+        }
+    }
+
+    var iconURL: URL? {
+        switch source {
+        case .xtream(let ch, _): ch.safeIconURL
+        case .tdt(let ch): ch.logoURL
+        }
+    }
+
+    var xtreamChannel: LiveChannel? {
+        if case .xtream(let ch, _) = source { return ch }
+        return nil
     }
 
     init(channel: LiveChannel, catchupProgram: EPGProgram? = nil) {
-        self.channel = channel
-        self.catchupProgram = catchupProgram
+        self.source = .xtream(channel, catchup: catchupProgram)
+    }
+
+    init(tdtChannel: TDTChannel) {
+        self.source = .tdt(tdtChannel)
     }
 }
 
 struct PlayerSheetView: View {
     @Environment(LibraryStore.self) private var store
+    @Environment(TDTStore.self) private var tdtStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let request: PlaybackRequest
@@ -28,8 +60,7 @@ struct PlayerSheetView: View {
     let onMinimize: () -> Void
     let onClose: () -> Void
 
-    @State private var primaryChannel: LiveChannel
-    @State private var activeCatchupProgram: EPGProgram?
+    @State private var currentSource: PlaybackSource
     @State private var secondaryChannel: LiveChannel?
     @State private var secondaryController = StreamPlayerController()
 
@@ -44,6 +75,7 @@ struct PlayerSheetView: View {
     @State private var gestureIndicator: (icon: String, value: Double)?
     @State private var dragStartValue: Double?
     @State private var triedBackupIDs: Set<Int> = []
+    @State private var tdtOptionIndex = 0
     @State private var failoverBannerText: String?
 
     init(
@@ -56,21 +88,56 @@ struct PlayerSheetView: View {
         self.primaryController = primaryController
         self.onMinimize = onMinimize
         self.onClose = onClose
-        _primaryChannel = State(initialValue: request.channel)
-        _activeCatchupProgram = State(initialValue: request.catchupProgram)
+        _currentSource = State(initialValue: request.source)
     }
 
     private var videoGravity: AVLayerVideoGravity {
         isAspectFill ? .resizeAspectFill : .resizeAspect
     }
 
+    private var currentDisplayName: String {
+        switch currentSource {
+        case .xtream(let ch, _): ch.name
+        case .tdt(let ch): ch.name
+        }
+    }
+
+    private var currentLogoURL: URL? {
+        switch currentSource {
+        case .xtream(let ch, _): ch.safeIconURL
+        case .tdt(let ch): ch.logoURL
+        }
+    }
+
+    private var currentProgramTitle: String? {
+        if store.isAntiSpoilerEnabled { return "Modo Anti-Spoiler activo" }
+        switch currentSource {
+        case .xtream(let ch, let catchup):
+            return catchup?.title ?? store.currentProgram(for: ch.streamID)?.title
+        case .tdt(let ch):
+            return tdtStore.currentProgram(for: ch)?.title
+        }
+    }
+
+    private var isCatchupActive: Bool {
+        if case .xtream(_, let catchup) = currentSource { return catchup != nil }
+        return false
+    }
+
+    private var isTDTRadio: Bool {
+        if case .tdt(let ch) = currentSource { return ch.isRadio }
+        return false
+    }
+
     private var previousChannel: LiveChannel? {
-        store.previousChannel(excluding: primaryChannel.streamID)
+        guard case .xtream(let ch, _) = currentSource else { return nil }
+        return store.previousChannel(excluding: ch.streamID)
     }
 
     private var zappingList: [LiveChannel] {
+        guard case .xtream(let ch, _) = currentSource else { return store.visibleChannels }
         let favs = store.favoriteChannels
-        if favs.contains(where: { $0.streamID == primaryChannel.streamID }) && favs.count > 1 {
+        if favs.contains(where: { $0.streamID == ch.streamID }) && favs.count > 1 {
             return favs
         }
         return store.visibleChannels
@@ -85,7 +152,7 @@ struct PlayerSheetView: View {
             } else {
                 singleVideoLayer(
                     controller: primaryController,
-                    channel: primaryChannel
+                    channelName: currentDisplayName
                 )
             }
 
@@ -128,7 +195,7 @@ struct PlayerSheetView: View {
                     QuickZappingDrawer(
                         channels: store.visibleChannels,
                         favoriteIDs: store.favoriteStreamIDs,
-                        activeChannelID: primaryChannel.streamID,
+                        activeChannelID: request.xtreamChannel?.streamID ?? -1,
                         secondaryChannelID: secondaryChannel?.streamID,
                         currentProgramFor: { store.currentProgram(for: $0) },
                         isSelectingSecondary: selectingForSecondary,
@@ -155,15 +222,15 @@ struct PlayerSheetView: View {
         .statusBarHidden(!showHUD)
         .task {
             if primaryController.state == .idle {
-                startPrimaryStream(channel: primaryChannel, catchup: activeCatchupProgram)
+                startPrimaryStream(source: currentSource)
             }
             scheduleHUDHide()
         }
         .onChange(of: request.id) {
-            primaryChannel = request.channel
-            activeCatchupProgram = request.catchupProgram
+            currentSource = request.source
             triedBackupIDs = []
-            startPrimaryStream(channel: request.channel, catchup: request.catchupProgram)
+            tdtOptionIndex = 0
+            startPrimaryStream(source: request.source)
         }
         .onChange(of: primaryController.state) { _, newState in
             if case .failed = newState {
@@ -178,18 +245,18 @@ struct PlayerSheetView: View {
 
     // MARK: - Capas de Vídeo + Gestos
 
-    private func singleVideoLayer(controller: StreamPlayerController, channel: LiveChannel) -> some View {
+    private func singleVideoLayer(controller: StreamPlayerController, channelName: String) -> some View {
         GeometryReader { geo in
             ZStack {
-                if primaryController.isRadioMode {
+                if primaryController.isRadioMode || isTDTRadio {
                     VStack(spacing: 14) {
                         Image(systemName: "headphones.circle.fill")
                             .font(.system(size: 64))
                             .foregroundStyle(EstadioTheme.liveRed)
-                        Text("Modo Radio Activo")
+                        Text(isTDTRadio ? "Radio en Directo" : "Modo Radio Activo")
                             .font(.title3.weight(.bold))
                             .foregroundStyle(.white)
-                        Text("\(channel.name) • Puedes bloquear la pantalla")
+                        Text("\(channelName) • Puedes bloquear la pantalla")
                             .font(.subheadline)
                             .foregroundStyle(EstadioTheme.textSecondary)
                     }
@@ -235,8 +302,8 @@ struct PlayerSheetView: View {
 
             statusOverlay(
                 for: controller.state,
-                isVideoReady: controller.isVideoReadyForDisplay || primaryController.isRadioMode,
-                channelName: channel.name
+                isVideoReady: controller.isVideoReadyForDisplay || primaryController.isRadioMode || isTDTRadio,
+                channelName: channelName
             )
         }
     }
@@ -275,14 +342,16 @@ struct PlayerSheetView: View {
             let layout = isLandscape ? AnyLayout(HStackLayout(spacing: 4)) : AnyLayout(VStackLayout(spacing: 4))
 
             layout {
-                multiviewPane(
-                    controller: primaryController,
-                    channel: primaryChannel,
-                    isAudioActive: audioFocusOnPrimary,
-                    label: "PANTALLA 1"
-                ) {
-                    audioFocusOnPrimary = true
-                    updateAudioMuteState()
+                if case .xtream(let ch, _) = currentSource {
+                    multiviewPane(
+                        controller: primaryController,
+                        channel: ch,
+                        isAudioActive: audioFocusOnPrimary,
+                        label: "PANTALLA 1"
+                    ) {
+                        audioFocusOnPrimary = true
+                        updateAudioMuteState()
+                    }
                 }
 
                 if let secondaryChannel {
@@ -418,7 +487,7 @@ struct PlayerSheetView: View {
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
                 Button("Reintentar") {
-                    startPrimaryStream(channel: primaryChannel, catchup: activeCatchupProgram)
+                    startPrimaryStream(source: currentSource)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(EstadioTheme.liveRed)
@@ -457,23 +526,28 @@ struct PlayerSheetView: View {
                 }
                 .accessibilityLabel("Minimizar reproductor")
 
-                ChannelLogoView(url: primaryChannel.safeIconURL, name: primaryChannel.name)
+                ChannelLogoView(url: currentLogoURL, name: currentDisplayName)
                     .scaleEffect(0.75)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(primaryChannel.name)
+                        Text(currentDisplayName)
                             .font(.headline)
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                        Text(activeCatchupProgram == nil ? "EN VIVO" : "CATCH-UP")
+                        Text(isCatchupActive ? "CATCH-UP" : "EN VIVO")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(activeCatchupProgram == nil ? EstadioTheme.liveRed : EstadioTheme.gold, in: Capsule())
+                            .background(isCatchupActive ? EstadioTheme.gold : EstadioTheme.liveRed, in: Capsule())
                     }
-                    if let title = activeCatchupProgram?.title ?? store.currentProgram(for: primaryChannel.streamID)?.title {
+                    if let radioName = primaryController.activeRadioOverlayName {
+                        Text("Audio Radio: \(radioName)")
+                            .font(.caption)
+                            .foregroundStyle(EstadioTheme.gold)
+                            .lineLimit(1)
+                    } else if let title = currentProgramTitle {
                         Text(title)
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.85))
@@ -497,31 +571,69 @@ struct PlayerSheetView: View {
                     }
                 }
 
-                Button {
-                    let title = store.currentProgram(for: primaryChannel.streamID)?.title
-                    store.addMomentBookmark(channel: primaryChannel, programTitle: title)
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        failoverBannerText = "Momento guardado • \(Date.now.formatted(date: .omitted, time: .standard))"
-                    }
-                    Task {
-                        try? await Task.sleep(for: .seconds(2.5))
-                        await MainActor.run {
-                            withAnimation { failoverBannerText = nil }
+                if case .xtream(let xtreamCh, _) = currentSource {
+                    Button {
+                        let title = store.currentProgram(for: xtreamCh.streamID)?.title
+                        store.addMomentBookmark(channel: xtreamCh, programTitle: title)
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            failoverBannerText = "Momento guardado • \(Date.now.formatted(date: .omitted, time: .standard))"
                         }
+                        Task {
+                            try? await Task.sleep(for: .seconds(2.5))
+                            await MainActor.run {
+                                withAnimation { failoverBannerText = nil }
+                            }
+                        }
+                        scheduleHUDHide()
+                    } label: {
+                        Image(systemName: "bookmark")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(.ultraThinMaterial, in: Circle())
                     }
-                    scheduleHUDHide()
-                } label: {
-                    Image(systemName: "bookmark")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
+                    .accessibilityLabel("Guardar momento")
                 }
-                .accessibilityLabel("Guardar momento")
+
+                if !isTDTRadio && !tdtStore.sportsRadios.isEmpty {
+                    Menu {
+                        Button {
+                            primaryController.setRadioOverlay(name: nil, url: nil)
+                        } label: {
+                            if primaryController.activeRadioOverlayName == nil {
+                                Label("Audio original de TV", systemImage: "checkmark")
+                            } else {
+                                Text("Audio original de TV")
+                            }
+                        }
+
+                        Section("Radio deportiva sobre el partido") {
+                            ForEach(tdtStore.sportsRadios) { radio in
+                                Button {
+                                    primaryController.setRadioOverlay(name: radio.name, url: radio.primaryURL)
+                                } label: {
+                                    if primaryController.activeRadioOverlayName == radio.name {
+                                        Label(radio.name, systemImage: "checkmark")
+                                    } else {
+                                        Text(radio.name)
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        Image(systemName: primaryController.activeRadioOverlayName != nil ? "antenna.radiowaves.left.and.right.circle.fill" : "antenna.radiowaves.left.and.right")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(primaryController.activeRadioOverlayName != nil ? EstadioTheme.gold : .white)
+                            .frame(width: 44, height: 44)
+                            .background(.ultraThinMaterial, in: Circle())
+                    }
+                    .accessibilityLabel("Audio de radio sobre el partido")
+                }
 
                 Menu {
                     Section("Temporizador de apagado") {
-                        if let current = store.currentProgram(for: primaryChannel.streamID), current.end > .now {
+                        if case .xtream(let xtreamCh, _) = currentSource,
+                           let current = store.currentProgram(for: xtreamCh.streamID), current.end > .now {
                             Button("Al terminar este partido") {
                                 primaryController.setSleepTimer(until: current.end) {
                                     onClose()
@@ -571,8 +683,8 @@ struct PlayerSheetView: View {
                 Button {
                     primaryController.isRadioMode.toggle()
                     primaryController.updateNowPlaying(
-                        channelName: primaryChannel.name,
-                        programTitle: store.currentProgram(for: primaryChannel.streamID)?.title
+                        channelName: currentDisplayName,
+                        programTitle: currentProgramTitle
                     )
                     scheduleHUDHide()
                 } label: {
@@ -719,7 +831,7 @@ struct PlayerSheetView: View {
                 }
 
                 RoundedRectangle(cornerRadius: 2)
-                    .fill(activeCatchupProgram == nil ? EstadioTheme.liveRed : EstadioTheme.gold)
+                    .fill(isCatchupActive ? EstadioTheme.gold : EstadioTheme.liveRed)
                     .frame(height: 3)
 
                 Button {
@@ -747,56 +859,87 @@ struct PlayerSheetView: View {
 
     // MARK: - Acciones de reproducción
 
-    private func startPrimaryStream(channel: LiveChannel, catchup: EPGProgram?) {
-        guard let server = store.activeServer,
-              let password = store.password(for: server) else {
-            return
-        }
+    private func startPrimaryStream(source: PlaybackSource) {
+        switch source {
+        case .xtream(let channel, let catchup):
+            guard let server = store.activeServer,
+                  let password = store.password(for: server) else {
+                return
+            }
 
-        let targetURL: URL?
-        if let catchup {
-            let minutes = max(Int(catchup.end.timeIntervalSince(catchup.start) / 60), 30)
-            targetURL = channel.timeshiftURL(server: server, password: password, start: catchup.start, durationMinutes: minutes)
-                ?? channel.streamURL(server: server, password: password)
-        } else {
-            targetURL = channel.streamURL(server: server, password: password)
-        }
+            let targetURL: URL?
+            if let catchup {
+                let minutes = max(Int(catchup.end.timeIntervalSince(catchup.start) / 60), 30)
+                targetURL = channel.timeshiftURL(server: server, password: password, start: catchup.start, durationMinutes: minutes)
+                    ?? channel.streamURL(server: server, password: password)
+            } else {
+                targetURL = channel.streamURL(server: server, password: password)
+            }
 
-        guard let url = targetURL else { return }
-        store.markAsWatched(streamID: channel.streamID)
-        let title = catchup?.title ?? store.currentProgram(for: channel.streamID)?.title
-        primaryController.play(
-            url: url,
-            bufferProfile: store.bufferProfile,
-            channelName: channel.name,
-            programTitle: title
-        )
-        updateAudioMuteState()
+            guard let url = targetURL else { return }
+            store.markAsWatched(streamID: channel.streamID)
+            let title = catchup?.title ?? store.currentProgram(for: channel.streamID)?.title
+            primaryController.play(
+                url: url,
+                bufferProfile: store.bufferProfile,
+                channelName: channel.name,
+                programTitle: title
+            )
+            updateAudioMuteState()
+
+        case .tdt(let channel):
+            guard tdtOptionIndex < channel.streamURLs.count else { return }
+            let url = channel.streamURLs[tdtOptionIndex]
+            let title = tdtStore.currentProgram(for: channel)?.title
+            primaryController.play(
+                url: url,
+                bufferProfile: store.bufferProfile,
+                channelName: channel.name,
+                programTitle: title
+            )
+            updateAudioMuteState()
+        }
     }
 
     private func attemptBackupFailover() {
-        triedBackupIDs.insert(primaryChannel.streamID)
-        let backups = store.backupChannels(for: primaryChannel)
-        guard let nextBackup = backups.first(where: { !triedBackupIDs.contains($0.streamID) }) else {
-            return
-        }
-        triedBackupIDs.insert(nextBackup.streamID)
-        withAnimation(.easeInOut(duration: 0.25)) {
-            failoverBannerText = "Canal sin señal • Saltando a espejo: \(nextBackup.name)"
-        }
-        switchPrimaryChannel(to: nextBackup)
-        Task {
-            try? await Task.sleep(for: .seconds(4))
-            await MainActor.run {
-                withAnimation { failoverBannerText = nil }
+        switch currentSource {
+        case .xtream(let channel, _):
+            triedBackupIDs.insert(channel.streamID)
+            let backups = store.backupChannels(for: channel)
+            guard let nextBackup = backups.first(where: { !triedBackupIDs.contains($0.streamID) }) else {
+                return
+            }
+            triedBackupIDs.insert(nextBackup.streamID)
+            withAnimation(.easeInOut(duration: 0.25)) {
+                failoverBannerText = "Canal sin señal • Saltando a espejo: \(nextBackup.name)"
+            }
+            switchPrimaryChannel(to: nextBackup)
+            Task {
+                try? await Task.sleep(for: .seconds(4))
+                await MainActor.run {
+                    withAnimation { failoverBannerText = nil }
+                }
+            }
+        case .tdt(let channel):
+            let nextIndex = tdtOptionIndex + 1
+            guard nextIndex < channel.streamURLs.count else { return }
+            tdtOptionIndex = nextIndex
+            withAnimation(.easeInOut(duration: 0.25)) {
+                failoverBannerText = "Probando fuente alternativa \(nextIndex + 1)…"
+            }
+            startPrimaryStream(source: currentSource)
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                await MainActor.run {
+                    withAnimation { failoverBannerText = nil }
+                }
             }
         }
     }
 
     private func switchPrimaryChannel(to channel: LiveChannel) {
-        primaryChannel = channel
-        activeCatchupProgram = nil
-        startPrimaryStream(channel: channel, catchup: nil)
+        currentSource = .xtream(channel, catchup: nil)
+        startPrimaryStream(source: currentSource)
     }
 
     private func switchSecondaryChannel(to channel: LiveChannel) {
@@ -812,8 +955,9 @@ struct PlayerSheetView: View {
 
     private func stepChannel(offset: Int) {
         let list = zappingList
-        guard !list.isEmpty,
-              let currentIndex = list.firstIndex(where: { $0.streamID == primaryChannel.streamID }) else {
+        guard case .xtream(let ch, _) = currentSource,
+              !list.isEmpty,
+              let currentIndex = list.firstIndex(where: { $0.streamID == ch.streamID }) else {
             return
         }
         let nextIndex = (currentIndex + offset + list.count) % list.count

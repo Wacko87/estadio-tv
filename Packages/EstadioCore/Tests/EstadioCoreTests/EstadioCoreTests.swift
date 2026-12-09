@@ -158,6 +158,75 @@ struct EstadioCoreTests {
         #expect(reloadedStore.requireAuthForSettings == true)
         #expect(reloadedStore.isAntiSpoilerEnabled == true)
     }
+
+    @Test("TDTChannelsClient decodifica tv.json, radio.json y epg/TV.json filtrando formatos")
+    func tdtChannelsParsing() throws {
+        let tvJSON = Data("""
+        {
+          "countries": [{
+            "name": "Spain",
+            "ambits": [{
+              "name": "Generalistas",
+              "channels": [{
+                "name": "La 1",
+                "logo": "https://img.example.com/la1.png",
+                "epg_id": "La1.TV",
+                "options": [
+                  {"format": "m3u8", "url": "https://rtve.example.com/la1.m3u8"},
+                  {"format": "mpd", "url": "https://rtve.example.com/la1.mpd"}
+                ]
+              }]
+            }]
+          }]
+        }
+        """.utf8)
+        let tv = try TDTChannelsClient.parseChannelList(data: tvJSON, isRadio: false)
+        #expect(tv.count == 1)
+        #expect(tv[0].name == "La 1")
+        #expect(tv[0].streamURLs.count == 1)
+        #expect(tv[0].primaryURL?.absoluteString == "https://rtve.example.com/la1.m3u8")
+
+        let radioJSON = Data("""
+        {
+          "countries": [{
+            "name": "Spain",
+            "ambits": [{
+              "name": "Deportivas",
+              "channels": [{
+                "name": "Cadena SER",
+                "logo": null,
+                "epg_id": null,
+                "options": [{"format": "aac", "url": "https://stream.example.com/ser.aac"}]
+              }]
+            }]
+          }]
+        }
+        """.utf8)
+        let radios = try TDTChannelsClient.parseChannelList(data: radioJSON, isRadio: true)
+        #expect(radios.count == 1)
+        #expect(radios[0].isRadio == true)
+
+        let epgJSON = Data("""
+        [{"name": "La1.TV", "events": [{"hi": 1000, "hf": 2000, "t": "Telediario", "d": "Noticias"}]}]
+        """.utf8)
+        let epg = try TDTChannelsClient.parseEPG(data: epgJSON)
+        #expect(epg["La1.TV"]?.first?.title == "Telediario")
+
+        let m3u = Data("""
+        #EXTM3U
+        #EXTINF:-1 tvg-logo="https://img.example.com/la1-alt.png",La 1 (1080p) [Geo-blocked]
+        https://iptvorg.example.com/la1.m3u8
+        #EXTINF:-1,Canal Exclusivo (720p)
+        https://iptvorg.example.com/exclusivo.m3u8
+        """.utf8)
+        let iptvOrg = try TDTChannelsClient.parseIPTVOrgM3U(data: m3u)
+        #expect(iptvOrg.count == 2)
+
+        let merged = TDTChannelsClient.mergeChannels(primary: tv, secondary: iptvOrg)
+        #expect(merged.count == 2)
+        #expect(merged[0].streamURLs.count == 2)
+        #expect(merged[1].ambit == "IPTV-Org España")
+    }
 }
 
 private struct MockXtreamService: XtreamServicing {

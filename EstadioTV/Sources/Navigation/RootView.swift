@@ -3,6 +3,7 @@ import EstadioCore
 
 enum AppSection: String, CaseIterable, Identifiable, Hashable {
     case live = "En Directo"
+    case tdt = "TDT España"
     case epg = "Guía EPG"
     case favorites = "Favoritos"
     case settings = "Ajustes"
@@ -12,6 +13,7 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
     var systemImage: String {
         switch self {
         case .live: "tv.fill"
+        case .tdt: "antenna.radiowaves.left.and.right"
         case .epg: "calendar.day.timeline.left"
         case .favorites: "star.fill"
         case .settings: "gearshape.fill"
@@ -21,7 +23,9 @@ enum AppSection: String, CaseIterable, Identifiable, Hashable {
 
 struct RootView: View {
     @Environment(LibraryStore.self) private var store
+    @Environment(TDTStore.self) private var tdtStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var activeSection: AppSection = .live
     @State private var selectedCategoryID: String?
@@ -43,7 +47,7 @@ struct RootView: View {
 
             if let playbackRequest, isPlayerMinimized {
                 MiniPlayerView(
-                    channel: playbackRequest.channel,
+                    channelName: playbackRequest.displayName,
                     controller: playerController,
                     onExpand: {
                         withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
@@ -89,6 +93,14 @@ struct RootView: View {
         .onOpenURL { url in
             handleDeepLink(url)
         }
+        .task {
+            await tdtStore.loadIfNeeded()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                Task { await tdtStore.loadIfNeeded() }
+            }
+        }
     }
 
     private func openChannel(_ channel: LiveChannel, catchup: EPGProgram? = nil) {
@@ -98,6 +110,17 @@ struct RootView: View {
         }
         playbackRequest = newReq
         LiveActivityManager.startOrUpdate(channel: channel, program: catchup ?? store.currentProgram(for: channel.streamID))
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+            isPlayerMinimized = false
+        }
+    }
+
+    private func openTDTChannel(_ channel: TDTChannel) {
+        let newReq = PlaybackRequest(tdtChannel: channel)
+        if playbackRequest?.id != newReq.id {
+            playerController.stop()
+        }
+        playbackRequest = newReq
         withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
             isPlayerMinimized = false
         }
@@ -127,6 +150,14 @@ struct RootView: View {
                 Label(AppSection.live.rawValue, systemImage: AppSection.live.systemImage)
             }
             .tag(AppSection.live)
+
+            NavigationStack {
+                TDTView(onPlayTDT: { openTDTChannel($0) })
+            }
+            .tabItem {
+                Label(AppSection.tdt.rawValue, systemImage: AppSection.tdt.systemImage)
+            }
+            .tag(AppSection.tdt)
 
             NavigationStack {
                 EPGGuideView(
@@ -205,6 +236,8 @@ struct RootView: View {
                         onPlayChannel: { openChannel($0) },
                         onOpenServerSetup: { showingServerSetup = true }
                     )
+                case .tdt:
+                    TDTView(onPlayTDT: { openTDTChannel($0) })
                 case .epg:
                     EPGGuideView(
                         onPlayChannel: { openChannel($0) },

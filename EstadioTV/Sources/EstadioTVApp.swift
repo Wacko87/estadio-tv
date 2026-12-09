@@ -30,12 +30,14 @@ final class EstadioAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificat
 struct EstadioTVApp: App {
     @UIApplicationDelegateAdaptor(EstadioAppDelegate.self) private var appDelegate
     @State private var store = LibraryStore()
+    @State private var tdtStore = TDTStore()
     @State private var reminderService = MatchReminderService()
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(store)
+                .environment(tdtStore)
                 .environment(reminderService)
                 .preferredColorScheme(.dark)
         }

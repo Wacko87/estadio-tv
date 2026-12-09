@@ -3,7 +3,7 @@ import AVFoundation
 import EstadioCore
 
 struct MiniPlayerView: View {
-    let channel: LiveChannel
+    let channelName: String
     let controller: StreamPlayerController
     let onExpand: () -> Void
     let onClose: () -> Void
@@ -38,7 +38,7 @@ struct MiniPlayerView: View {
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(EstadioTheme.liveRed)
                 }
-                Text(channel.name)
+                Text(channelName)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)

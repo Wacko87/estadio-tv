@@ -23,6 +23,8 @@ final class StreamPlayerController {
     }
 
     let player = AVPlayer()
+    private let radioOverlayPlayer = AVPlayer()
+    private(set) var activeRadioOverlayName: String?
     private(set) var state: PlaybackState = .idle
     var isVideoReadyForDisplay = false {
         didSet {
@@ -111,6 +113,9 @@ final class StreamPlayerController {
         currentURL = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
+        radioOverlayPlayer.pause()
+        radioOverlayPlayer.replaceCurrentItem(with: nil)
+        activeRadioOverlayName = nil
         isVideoReadyForDisplay = false
         isRadioMode = false
         state = .idle
@@ -188,6 +193,21 @@ final class StreamPlayerController {
         }
         stallWatchdogTask?.cancel()
         stallWatchdogTask = nil
+    }
+
+    func setRadioOverlay(name: String?, url: URL?) {
+        guard let url, let name else {
+            radioOverlayPlayer.pause()
+            radioOverlayPlayer.replaceCurrentItem(with: nil)
+            activeRadioOverlayName = nil
+            player.isMuted = isMuted
+            return
+        }
+        configureAudioSession()
+        player.isMuted = true
+        radioOverlayPlayer.replaceCurrentItem(with: AVPlayerItem(url: url))
+        radioOverlayPlayer.play()
+        activeRadioOverlayName = name
     }
 
     func setSleepTimer(until targetDate: Date?, onExpired: @escaping @MainActor () -> Void) {
