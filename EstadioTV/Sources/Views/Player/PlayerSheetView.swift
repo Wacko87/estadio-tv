@@ -527,17 +527,18 @@ struct PlayerSheetView: View {
                 .accessibilityLabel("Minimizar reproductor")
 
                 ChannelLogoView(url: currentLogoURL, name: currentDisplayName)
-                    .scaleEffect(0.75)
+                    .frame(width: 40, height: 40)
 
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(currentDisplayName)
-                            .font(.headline)
+                            .font(.subheadline.weight(.bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         Text(isCatchupActive ? "CATCH-UP" : "EN VIVO")
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.white)
+                            .fixedSize()
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(isCatchupActive ? EstadioTheme.gold : EstadioTheme.liveRed, in: Capsule())
@@ -554,60 +555,41 @@ struct PlayerSheetView: View {
                             .lineLimit(1)
                     }
                 }
+                .layoutPriority(1)
 
-                Spacer()
+                Spacer(minLength: 4)
 
                 if let prev = previousChannel {
                     Button {
                         switchPrimaryChannel(to: prev)
                         scheduleHUDHide()
                     } label: {
-                        Label("Último", systemImage: "arrow.uturn.backward")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(.ultraThinMaterial, in: Capsule())
-                    }
-                }
-
-                if case .xtream(let xtreamCh, _) = currentSource {
-                    Button {
-                        let title = store.currentProgram(for: xtreamCh.streamID)?.title
-                        store.addMomentBookmark(channel: xtreamCh, programTitle: title)
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            failoverBannerText = "Momento guardado • \(Date.now.formatted(date: .omitted, time: .standard))"
-                        }
-                        Task {
-                            try? await Task.sleep(for: .seconds(2.5))
-                            await MainActor.run {
-                                withAnimation { failoverBannerText = nil }
-                            }
-                        }
-                        scheduleHUDHide()
-                    } label: {
-                        Image(systemName: "bookmark")
+                        Image(systemName: "arrow.uturn.backward")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                             .background(.ultraThinMaterial, in: Circle())
                     }
-                    .accessibilityLabel("Guardar momento")
+                    .accessibilityLabel("Último canal")
                 }
 
-                if !isTDTRadio && !tdtStore.sportsRadios.isEmpty {
-                    Menu {
-                        Button {
-                            primaryController.setRadioOverlay(name: nil, url: nil)
-                        } label: {
-                            if primaryController.activeRadioOverlayName == nil {
-                                Label("Audio original de TV", systemImage: "checkmark")
-                            } else {
-                                Text("Audio original de TV")
-                            }
-                        }
+                AirPlayRouteButton()
+                    .frame(width: 44, height: 44)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .accessibilityLabel("AirPlay")
 
-                        Section("Radio deportiva sobre el partido") {
+                Menu {
+                    if !isTDTRadio && !tdtStore.sportsRadios.isEmpty {
+                        Menu("Radio sobre el partido") {
+                            Button {
+                                primaryController.setRadioOverlay(name: nil, url: nil)
+                            } label: {
+                                if primaryController.activeRadioOverlayName == nil {
+                                    Label("Audio original de TV", systemImage: "checkmark")
+                                } else {
+                                    Text("Audio original de TV")
+                                }
+                            }
                             ForEach(tdtStore.sportsRadios) { radio in
                                 Button {
                                     primaryController.setRadioOverlay(name: radio.name, url: radio.primaryURL)
@@ -620,35 +602,61 @@ struct PlayerSheetView: View {
                                 }
                             }
                         }
-                    } label: {
-                        Image(systemName: primaryController.activeRadioOverlayName != nil ? "antenna.radiowaves.left.and.right.circle.fill" : "antenna.radiowaves.left.and.right")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(primaryController.activeRadioOverlayName != nil ? EstadioTheme.gold : .white)
-                            .frame(width: 44, height: 44)
-                            .background(.ultraThinMaterial, in: Circle())
                     }
-                    .accessibilityLabel("Audio de radio sobre el partido")
-                }
 
-                Menu {
-                    Section("Temporizador de apagado") {
-                        if case .xtream(let xtreamCh, _) = currentSource,
-                           let current = store.currentProgram(for: xtreamCh.streamID), current.end > .now {
-                            Button("Al terminar este partido") {
-                                primaryController.setSleepTimer(until: current.end) {
-                                    onClose()
+                    if !primaryController.audioTracks.isEmpty {
+                        Menu("Pista de audio") {
+                            ForEach(primaryController.audioTracks) { track in
+                                Button {
+                                    primaryController.selectAudioTrack(id: track.id)
+                                } label: {
+                                    if primaryController.selectedAudioTrackID == track.id {
+                                        Label(track.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(track.title)
+                                    }
                                 }
                             }
                         }
-                        Button("En 30 minutos") {
-                            primaryController.setSleepTimer(until: .now.addingTimeInterval(30 * 60)) {
-                                onClose()
+                    }
+
+                    if !primaryController.subtitleTracks.isEmpty {
+                        Menu("Subtítulos") {
+                            Button {
+                                primaryController.selectSubtitleTrack(id: nil)
+                            } label: {
+                                if primaryController.selectedSubtitleTrackID == nil {
+                                    Label("Desactivados", systemImage: "checkmark")
+                                } else {
+                                    Text("Desactivados")
+                                }
+                            }
+                            ForEach(primaryController.subtitleTracks) { track in
+                                Button {
+                                    primaryController.selectSubtitleTrack(id: track.id)
+                                } label: {
+                                    if primaryController.selectedSubtitleTrackID == track.id {
+                                        Label(track.title, systemImage: "checkmark")
+                                    } else {
+                                        Text(track.title)
+                                    }
+                                }
                             }
                         }
-                        Button("En 60 minutos") {
-                            primaryController.setSleepTimer(until: .now.addingTimeInterval(60 * 60)) {
-                                onClose()
+                    }
+
+                    Menu("Temporizador de apagado") {
+                        if case .xtream(let xtreamCh, _) = currentSource,
+                           let current = store.currentProgram(for: xtreamCh.streamID), current.end > .now {
+                            Button("Al terminar este partido") {
+                                primaryController.setSleepTimer(until: current.end) { onClose() }
                             }
+                        }
+                        Button("En 30 minutos") {
+                            primaryController.setSleepTimer(until: .now.addingTimeInterval(30 * 60)) { onClose() }
+                        }
+                        Button("En 60 minutos") {
+                            primaryController.setSleepTimer(until: .now.addingTimeInterval(60 * 60)) { onClose() }
                         }
                         if primaryController.sleepTimerTargetDate != nil {
                             Button("Desactivar temporizador", role: .destructive) {
@@ -657,7 +665,7 @@ struct PlayerSheetView: View {
                         }
                     }
 
-                    Section("Sincronización (Delay)") {
+                    Menu("Sincronización (Delay)") {
                         ForEach([0.0, 5.0, 10.0, 20.0], id: \.self) { seconds in
                             Button {
                                 primaryController.applyLiveDelay(seconds: seconds)
@@ -671,139 +679,92 @@ struct PlayerSheetView: View {
                             }
                         }
                     }
-                } label: {
-                    Image(systemName: primaryController.sleepTimerTargetDate != nil || primaryController.liveDelaySeconds > 0 ? "timer.circle.fill" : "timer")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle((primaryController.sleepTimerTargetDate != nil || primaryController.liveDelaySeconds > 0) ? EstadioTheme.gold : .white)
-                        .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .accessibilityLabel("Temporizador y sincronización")
 
-                Button {
-                    primaryController.isRadioMode.toggle()
-                    primaryController.updateNowPlaying(
-                        channelName: currentDisplayName,
-                        programTitle: currentProgramTitle
-                    )
-                    scheduleHUDHide()
-                } label: {
-                    Image(systemName: primaryController.isRadioMode ? "headphones.circle.fill" : "headphones")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(primaryController.isRadioMode ? EstadioTheme.gold : .white)
-                        .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .accessibilityLabel("Modo Radio")
+                    Divider()
 
-                if !primaryController.audioTracks.isEmpty || !primaryController.subtitleTracks.isEmpty {
-                    Menu {
-                        if !primaryController.audioTracks.isEmpty {
-                            Section("Pista de audio") {
-                                ForEach(primaryController.audioTracks) { track in
-                                    Button {
-                                        primaryController.selectAudioTrack(id: track.id)
-                                    } label: {
-                                        if primaryController.selectedAudioTrackID == track.id {
-                                            Label(track.title, systemImage: "checkmark")
-                                        } else {
-                                            Text(track.title)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if !primaryController.subtitleTracks.isEmpty {
-                            Section("Subtítulos") {
-                                Button {
-                                    primaryController.selectSubtitleTrack(id: nil)
-                                } label: {
-                                    if primaryController.selectedSubtitleTrackID == nil {
-                                        Label("Desactivados", systemImage: "checkmark")
-                                    } else {
-                                        Text("Desactivados")
-                                    }
-                                }
-                                ForEach(primaryController.subtitleTracks) { track in
-                                    Button {
-                                        primaryController.selectSubtitleTrack(id: track.id)
-                                    } label: {
-                                        if primaryController.selectedSubtitleTrackID == track.id {
-                                            Label(track.title, systemImage: "checkmark")
-                                        } else {
-                                            Text(track.title)
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    Button {
+                        primaryController.isRadioMode.toggle()
+                        primaryController.updateNowPlaying(
+                            channelName: currentDisplayName,
+                            programTitle: currentProgramTitle
+                        )
                     } label: {
-                        Image(systemName: "captions.bubble")
+                        Label(
+                            primaryController.isRadioMode ? "Salir de Modo Radio" : "Modo Radio (solo audio)",
+                            systemImage: "headphones"
+                        )
+                    }
+
+                    Button {
+                        isAspectFill.toggle()
+                    } label: {
+                        Label(
+                            isAspectFill ? "Ajustar imagen" : "Rellenar pantalla",
+                            systemImage: isAspectFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+                        )
+                    }
+
+                    if case .xtream(let xtreamCh, _) = currentSource {
+                        Button {
+                            let title = store.currentProgram(for: xtreamCh.streamID)?.title
+                            store.addMomentBookmark(channel: xtreamCh, programTitle: title)
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                failoverBannerText = "Momento guardado • \(Date.now.formatted(date: .omitted, time: .standard))"
+                            }
+                            Task {
+                                try? await Task.sleep(for: .seconds(2.5))
+                                await MainActor.run {
+                                    withAnimation { failoverBannerText = nil }
+                                }
+                            }
+                        } label: {
+                            Label("Guardar momento", systemImage: "bookmark")
+                        }
+                    }
+
+                    if horizontalSizeClass == .regular {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isMultiview.toggle()
+                                if !isMultiview {
+                                    secondaryController.stop()
+                                    secondaryChannel = nil
+                                    audioFocusOnPrimary = true
+                                    updateAudioMuteState()
+                                } else if secondaryChannel == nil {
+                                    selectingForSecondary = true
+                                    showZappingDrawer = true
+                                }
+                            }
+                        } label: {
+                            Label(isMultiview ? "Salir de Multivista" : "Multivista 2x", systemImage: "rectangle.split.2x1")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 44, height: 44)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel("Opciones del reproductor")
+
+                if case .xtream = currentSource {
+                    Button {
+                        selectingForSecondary = false
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showZappingDrawer.toggle()
+                        }
+                        scheduleHUDHide()
+                    } label: {
+                        Image(systemName: "list.bullet.rectangle")
                             .font(.body.weight(.semibold))
                             .foregroundStyle(.white)
                             .frame(width: 44, height: 44)
                             .background(.ultraThinMaterial, in: Circle())
                     }
-                    .accessibilityLabel("Audio y subtítulos")
+                    .accessibilityLabel("Zapping Rápido")
                 }
-
-                if horizontalSizeClass == .regular {
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            isMultiview.toggle()
-                            if !isMultiview {
-                                secondaryController.stop()
-                                secondaryChannel = nil
-                                audioFocusOnPrimary = true
-                                updateAudioMuteState()
-                            } else if secondaryChannel == nil {
-                                selectingForSecondary = true
-                                showZappingDrawer = true
-                            }
-                        }
-                        scheduleHUDHide()
-                    } label: {
-                        Image(systemName: isMultiview ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(isMultiview ? EstadioTheme.liveRed : .white)
-                            .frame(width: 44, height: 44)
-                            .background(.ultraThinMaterial, in: Circle())
-                    }
-                    .accessibilityLabel("Multivista 2x")
-                }
-
-                Button {
-                    isAspectFill.toggle()
-                    scheduleHUDHide()
-                } label: {
-                    Image(systemName: isAspectFill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .accessibilityLabel("Relación de aspecto")
-
-                AirPlayRouteButton()
-                    .frame(width: 44, height: 44)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .accessibilityLabel("AirPlay")
-
-                Button {
-                    selectingForSecondary = false
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        showZappingDrawer.toggle()
-                    }
-                    scheduleHUDHide()
-                } label: {
-                    Image(systemName: "list.bullet.rectangle")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-                .accessibilityLabel("Zapping Rápido")
             }
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -818,13 +779,14 @@ struct PlayerSheetView: View {
 
             Spacer()
 
-            HStack(spacing: 16) {
+            HStack(spacing: 12) {
                 Button {
                     stepChannel(offset: -1)
                 } label: {
                     Label("Anterior", systemImage: "chevron.left")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
+                        .fixedSize()
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -832,7 +794,7 @@ struct PlayerSheetView: View {
 
                 RoundedRectangle(cornerRadius: 2)
                     .fill(isCatchupActive ? EstadioTheme.gold : EstadioTheme.liveRed)
-                    .frame(height: 3)
+                    .frame(maxWidth: .infinity, maxHeight: 3)
 
                 Button {
                     stepChannel(offset: 1)
@@ -840,6 +802,7 @@ struct PlayerSheetView: View {
                     Label("Siguiente", systemImage: "chevron.right")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
+                        .fixedSize()
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(.ultraThinMaterial, in: Capsule())
@@ -954,15 +917,29 @@ struct PlayerSheetView: View {
     }
 
     private func stepChannel(offset: Int) {
-        let list = zappingList
-        guard case .xtream(let ch, _) = currentSource,
-              !list.isEmpty,
-              let currentIndex = list.firstIndex(where: { $0.streamID == ch.streamID }) else {
-            return
+        switch currentSource {
+        case .xtream(let ch, _):
+            let list = zappingList
+            guard !list.isEmpty,
+                  let currentIndex = list.firstIndex(where: { $0.streamID == ch.streamID }) else {
+                return
+            }
+            let nextIndex = (currentIndex + offset + list.count) % list.count
+            switchPrimaryChannel(to: list[nextIndex])
+            scheduleHUDHide()
+
+        case .tdt(let ch):
+            let list = ch.isRadio ? tdtStore.radioChannels : tdtStore.tvChannels
+            guard !list.isEmpty,
+                  let currentIndex = list.firstIndex(where: { $0.id == ch.id }) else {
+                return
+            }
+            let nextIndex = (currentIndex + offset + list.count) % list.count
+            tdtOptionIndex = 0
+            currentSource = .tdt(list[nextIndex])
+            startPrimaryStream(source: currentSource)
+            scheduleHUDHide()
         }
-        let nextIndex = (currentIndex + offset + list.count) % list.count
-        switchPrimaryChannel(to: list[nextIndex])
-        scheduleHUDHide()
     }
 
     private func updateAudioMuteState() {
