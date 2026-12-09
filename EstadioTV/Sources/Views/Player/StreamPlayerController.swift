@@ -112,27 +112,37 @@ final class StreamPlayerController {
             artworkTask = nil
 
             if let artworkURL {
-                artworkTask = Task { [weak self] in
+                artworkTask = Task.detached(priority: .utility) { [weak self] in
                     guard let (data, response) = try? await URLSession.shared.data(from: artworkURL),
                           let http = response as? HTTPURLResponse,
                           (200..<300).contains(http.statusCode),
-                          !Task.isCancelled else {
+                          !Task.isCancelled,
+                          let artwork = Self.makeArtwork(from: data) else {
                         return
                     }
-                    #if canImport(UIKit)
-                    guard let image = UIImage(data: data) else { return }
-                    let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                     await MainActor.run {
                         guard let self, self.nowPlayingArtworkURL == artworkURL else { return }
                         self.nowPlayingArtwork = artwork
                         self.refreshNowPlayingInfo()
                     }
-                    #endif
                 }
             }
         }
 
         refreshNowPlayingInfo()
+    }
+
+    private nonisolated static func makeArtwork(from data: Data) -> MPMediaItemArtwork? {
+        #if canImport(UIKit)
+        guard let image = UIImage(data: data),
+              image.size.width > 0,
+              image.size.height > 0 else {
+            return nil
+        }
+        return MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+        #else
+        return nil
+        #endif
     }
 
     private func refreshNowPlayingInfo() {
@@ -148,7 +158,7 @@ final class StreamPlayerController {
             MPMediaItemPropertyAlbumTitle: isRadioMode ? "Estadio TV • Radio" : "Estadio TV • En Directo",
             MPNowPlayingInfoPropertyIsLiveStream: true,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
-            MPNowPlayingInfoPropertyMediaType: isRadioMode ? MPNowPlayingInfoMediaType.audio.rawValue : MPNowPlayingInfoMediaType.video.rawValue
+            MPNowPlayingInfoPropertyMediaType: NSNumber(value: isRadioMode ? MPNowPlayingInfoMediaType.audio.rawValue : MPNowPlayingInfoMediaType.video.rawValue)
         ]
         if let artwork = nowPlayingArtwork {
             info[MPMediaItemPropertyArtwork] = artwork
