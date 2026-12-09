@@ -4,12 +4,20 @@ import EstadioCore
 
 struct InAppWebPlayerSheet: View {
     @Environment(\.dismiss) private var dismiss
-    let channel: TDTChannel
+    @Environment(TDTStore.self) private var tdtStore
+    let initialChannel: TDTChannel
     let url: URL
 
+    @State private var currentChannel: TDTChannel
     @State private var isLoading = true
     @State private var isolateVideo = false
     @State private var showHUD = true
+
+    init(channel: TDTChannel, url: URL) {
+        self.initialChannel = channel
+        self.url = url
+        _currentChannel = State(initialValue: channel)
+    }
 
     var body: some View {
         ZStack {
@@ -17,8 +25,12 @@ struct InAppWebPlayerSheet: View {
 
             WebPlayerRepresentable(
                 url: url,
+                availableChannels: tdtStore.tvChannels,
                 isolateVideo: $isolateVideo,
-                isLoading: $isLoading
+                isLoading: $isLoading,
+                onChannelDetected: { detected in
+                    currentChannel = detected
+                }
             )
             .ignoresSafeArea()
             .onTapGesture {
@@ -32,7 +44,7 @@ struct InAppWebPlayerSheet: View {
                     ProgressView()
                         .tint(.white)
                         .scaleEffect(1.2)
-                    Text("Conectando con \(channel.name)…")
+                    Text("Conectando con \(currentChannel.name)…")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.white)
                 }
@@ -54,11 +66,11 @@ struct InAppWebPlayerSheet: View {
                         }
                         .accessibilityLabel("Cerrar canal")
 
-                        ChannelLogoView(url: channel.logoURL, name: channel.name)
+                        ChannelLogoView(url: currentChannel.logoURL, name: currentChannel.name)
                             .frame(width: 36, height: 36)
 
                         HStack(spacing: 6) {
-                            Text(channel.name)
+                            Text(currentChannel.name)
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
@@ -104,11 +116,18 @@ struct InAppWebPlayerSheet: View {
 
 private struct WebPlayerRepresentable: UIViewRepresentable {
     let url: URL
+    let availableChannels: [TDTChannel]
     @Binding var isolateVideo: Bool
     @Binding var isLoading: Bool
+    let onChannelDetected: (TDTChannel) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(isolateVideo: $isolateVideo, isLoading: $isLoading)
+        Coordinator(
+            availableChannels: availableChannels,
+            isolateVideo: $isolateVideo,
+            isLoading: $isLoading,
+            onChannelDetected: onChannelDetected
+        )
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -125,12 +144,14 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
         webView.scrollView.backgroundColor = .black
         webView.allowsBackForwardNavigationGestures = false
         webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+        context.coordinator.observeMetadata(on: webView)
 
         webView.load(URLRequest(url: url))
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.availableChannels = availableChannels
         if !isLoading {
             context.coordinator.applyVideoMode(on: webView, enabled: isolateVideo)
         }
@@ -138,12 +159,53 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        var availableChannels: [TDTChannel]
         @Binding var isolateVideo: Bool
         @Binding var isLoading: Bool
+        let onChannelDetected: (TDTChannel) -> Void
+        private var urlObservation: NSKeyValueObservation?
+        private var titleObservation: NSKeyValueObservation?
 
-        init(isolateVideo: Binding<Bool>, isLoading: Binding<Bool>) {
+        init(
+            availableChannels: [TDTChannel],
+            isolateVideo: Binding<Bool>,
+            isLoading: Binding<Bool>,
+            onChannelDetected: @escaping (TDTChannel) -> Void
+        ) {
+            self.availableChannels = availableChannels
             _isolateVideo = isolateVideo
             _isLoading = isLoading
+            self.onChannelDetected = onChannelDetected
+        }
+
+        func observeMetadata(on webView: WKWebView) {
+            urlObservation = webView.observe(\.url, options: [.new]) { [weak self] _, change in
+                let newURL = change.newValue ?? nil
+                Task { @MainActor [weak self] in
+                    self?.detectChannel(url: newURL, title: webView.title)
+                }
+            }
+            titleObservation = webView.observe(\.title, options: [.new]) { [weak self] _, change in
+                let newTitle = change.newValue ?? nil
+                Task { @MainActor [weak self] in
+                    self?.detectChannel(url: webView.url, title: newTitle)
+                }
+            }
+        }
+
+        private func detectChannel(url: URL?, title: String?) {
+            let urlLower = url?.absoluteString.lowercased() ?? ""
+            let titleLower = title?.lowercased() ?? ""
+
+            if let match = availableChannels.first(where: { ch in
+                if let webHost = ch.webURL?.host?.lowercased(), urlLower.contains(webHost) {
+                    return true
+                }
+                let nameKey = ch.name.lowercased()
+                return !nameKey.isEmpty && (urlLower.contains(nameKey.replacingOccurrences(of: " ", with: "")) || titleLower.contains(nameKey))
+            }) {
+                onChannelDetected(match)
+            }
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
