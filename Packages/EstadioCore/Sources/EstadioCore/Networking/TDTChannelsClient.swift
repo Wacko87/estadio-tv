@@ -35,7 +35,7 @@ public actor TDTChannelsClient: TDTChannelsServicing {
     }
 
     public func fetchAll(forceRefresh: Bool = false) async throws -> TDTChannelsPayload {
-        async let tvResult = fetchDataConditional(url: Self.tvURL, cacheName: "tdt-tv.json", maxBytes: 4 * 1024 * 1024, forceRefresh: forceRefresh)
+        async let tvResult = fetchDataConditional(url: Self.tvURL, cacheName: "tdt-tv-v2.json", maxBytes: 4 * 1024 * 1024, forceRefresh: forceRefresh)
         async let iptvOrgResult = fetchDataConditional(url: Self.iptvOrgURL, cacheName: "iptv-org-es.m3u", maxBytes: 4 * 1024 * 1024, forceRefresh: forceRefresh)
         async let radioResult = fetchDataConditional(url: Self.radioURL, cacheName: "tdt-radio.json", maxBytes: 4 * 1024 * 1024, forceRefresh: forceRefresh)
         async let epgResult = fetchDataConditional(url: Self.epgURL, cacheName: "tdt-epg.json", maxBytes: 12 * 1024 * 1024, forceRefresh: forceRefresh)
@@ -80,7 +80,8 @@ public actor TDTChannelsClient: TDTChannelsServicing {
                         }
                         return components.url
                     }
-                    guard !urls.isEmpty else { continue }
+                    let safeWeb = validatedWebURL(dto.web)
+                    guard !urls.isEmpty || (!isRadio && safeWeb != nil) else { continue }
 
                     let safeLogo = validatedWebURL(dto.logo)
                     let cleanEPG = (dto.epgID?.isEmpty == false) ? dto.epgID : nil
@@ -91,6 +92,7 @@ public actor TDTChannelsClient: TDTChannelsServicing {
                         name: dto.name,
                         ambit: ambit.name,
                         logoURL: safeLogo,
+                        webURL: safeWeb,
                         epgID: cleanEPG,
                         streamURLs: urls,
                         isRadio: isRadio
@@ -161,6 +163,7 @@ public actor TDTChannelsClient: TDTChannelsServicing {
                         name: existing.name,
                         ambit: existing.ambit,
                         logoURL: existing.logoURL ?? sec.logoURL,
+                        webURL: existing.webURL ?? sec.webURL,
                         epgID: existing.epgID,
                         streamURLs: combinedURLs,
                         isRadio: existing.isRadio

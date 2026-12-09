@@ -929,7 +929,7 @@ struct PlayerSheetView: View {
             scheduleHUDHide()
 
         case .tdt(let ch):
-            let list = ch.isRadio ? tdtStore.radioChannels : tdtStore.tvChannels
+            let list = (ch.isRadio ? tdtStore.radioChannels : tdtStore.tvChannels).filter { !$0.isWebOnly }
             guard !list.isEmpty,
                   let currentIndex = list.firstIndex(where: { $0.id == ch.id }) else {
                 return

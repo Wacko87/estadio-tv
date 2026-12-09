@@ -164,12 +164,12 @@ private struct TDTChannelRow: View {
                             .foregroundStyle(EstadioTheme.textPrimary)
                             .lineLimit(1)
 
-                        Text(channel.isRadio ? "RADIO" : "TDT")
+                        Text(channel.isRadio ? "RADIO" : (channel.isWebOnly ? "WEB" : "TDT"))
                             .font(.caption2.weight(.bold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(channel.isRadio ? EstadioTheme.gold : EstadioTheme.liveRed, in: Capsule())
+                            .background(channel.isRadio ? EstadioTheme.gold : (channel.isWebOnly ? EstadioTheme.textSecondary.opacity(0.6) : EstadioTheme.liveRed), in: Capsule())
                     }
 
                     if isAntiSpoiler {
