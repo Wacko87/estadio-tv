@@ -32,7 +32,10 @@ struct InAppWebPlayerSheet: View {
             WebPlayerRepresentable(
                 url: currentURL,
                 isolateVideo: $isolateVideo,
-                isLoading: $isLoading
+                isLoading: $isLoading,
+                onDetectedChannelChange: { detectedURL, detectedTitle in
+                    syncChannelIfNeeded(urlString: detectedURL, title: detectedTitle)
+                }
             )
             .ignoresSafeArea()
             .onTapGesture {
@@ -169,15 +172,41 @@ struct InAppWebPlayerSheet: View {
         currentChannel = next
         currentURL = nextURL
     }
+
+    private func syncChannelIfNeeded(urlString: String, title: String) {
+        let normalizedURL = urlString.lowercased()
+        let normalizedTitle = title.lowercased()
+        if let matched = webChannels.first(where: { channel in
+            guard let webURL = channel.webURL?.absoluteString.lowercased() else { return false }
+            if normalizedURL == webURL || normalizedURL.contains(webURL) {
+                return true
+            }
+            let slug = channel.name.lowercased()
+                .folding(options: .diacriticInsensitive, locale: .current)
+                .replacingOccurrences(of: " ", with: "")
+            return !slug.isEmpty && (normalizedURL.contains(slug) || normalizedTitle.contains(slug))
+        }), matched.id != currentChannel.id {
+            currentChannel = matched
+            if let matchedURL = matched.webURL {
+                currentURL = matchedURL
+            }
+        }
+    }
 }
 
 private struct WebPlayerRepresentable: UIViewRepresentable {
     let url: URL
     @Binding var isolateVideo: Bool
     @Binding var isLoading: Bool
+    var onDetectedChannelChange: (String, String) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(url: url, isolateVideo: $isolateVideo, isLoading: $isLoading)
+        Coordinator(
+            url: url,
+            isolateVideo: $isolateVideo,
+            isLoading: $isLoading,
+            onDetectedChannelChange: onDetectedChannelChange
+        )
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -186,6 +215,7 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
         config.mediaTypesRequiringUserActionForPlayback = []
         config.websiteDataStore = .default()
         config.userContentController.add(context.coordinator, name: "estadioVideoReady")
+        config.userContentController.add(context.coordinator, name: "estadioChannelChanged")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -215,11 +245,18 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
         var loadedURL: URL
         @Binding var isolateVideo: Bool
         @Binding var isLoading: Bool
+        var onDetectedChannelChange: (String, String) -> Void
 
-        init(url: URL, isolateVideo: Binding<Bool>, isLoading: Binding<Bool>) {
+        init(
+            url: URL,
+            isolateVideo: Binding<Bool>,
+            isLoading: Binding<Bool>,
+            onDetectedChannelChange: @escaping (String, String) -> Void
+        ) {
             self.loadedURL = url
             _isolateVideo = isolateVideo
             _isLoading = isLoading
+            self.onDetectedChannelChange = onDetectedChannelChange
         }
 
         func installContentBlockerAndLoad(url: URL, on webView: WKWebView) {
@@ -257,6 +294,17 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             if message.name == "estadioVideoReady" {
                 isolateVideo = true
+                if let webView = message.webView {
+                    applyVideoMode(on: webView, enabled: true)
+                }
+            } else if message.name == "estadioChannelChanged",
+                      let body = message.body as? [String: String] {
+                let detectedURL = body["url"] ?? ""
+                let detectedTitle = body["title"] ?? ""
+                if !detectedURL.isEmpty {
+                    loadedURL = URL(string: detectedURL) ?? loadedURL
+                }
+                onDetectedChannelChange(detectedURL, detectedTitle)
             }
         }
 
@@ -292,12 +340,21 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
                 if (!document.getElementById(hideAsideId)) {
                     var hs = document.createElement('style');
                     hs.id = hideAsideId;
-                    hs.textContent = 'aside, header, footer, nav, [class*="sidebar"], [class*="directos"], [class*="channel-list"], [class*="channels"], [class*="rail"], [class*="related"] { display: none !important; pointer-events: none !important; }';
+                    hs.textContent = 'aside, header, footer, nav, [class*="sidebar"], [class*="directos"], [class*="channel-list"], [class*="channels"], [class*="Channel"], [class*="rail"], [class*="related"], [data-testid*="channel"] { display: none !important; pointer-events: none !important; }';
                     document.head.appendChild(hs);
                 }
+                var lastHref = location.href;
+                var lastTitle = document.title;
                 var attempts = 0;
                 var timer = setInterval(function() {
                     attempts++;
+                    if (location.href !== lastHref || document.title !== lastTitle) {
+                        lastHref = location.href;
+                        lastTitle = document.title;
+                        try {
+                            window.webkit.messageHandlers.estadioChannelChanged.postMessage({ url: lastHref, title: lastTitle });
+                        } catch(e) {}
+                    }
                     var consentBtn = document.querySelector('#didomi-notice-agree-button, button[id*="accept"], button[class*="accept"]');
                     if (consentBtn) { consentBtn.click(); }
                     var skipBtn = document.querySelector('[class*="skip"], [id*="skip"], button[aria-label*="Saltar"], button[aria-label*="Skip"]');
@@ -331,13 +388,22 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
                 (function() {
                     var v = document.querySelector('video');
                     if (!v || v.videoWidth === 0) { return; }
+                    document.querySelectorAll('.estadio-video-ancestor').forEach(function(el) {
+                        el.classList.remove('estadio-video-ancestor');
+                    });
+                    var p = v.parentElement;
+                    while (p && p !== document.documentElement) {
+                        p.classList.add('estadio-video-ancestor');
+                        p = p.parentElement;
+                    }
                     var styleId = 'estadio-tv-cinema';
                     if (!document.getElementById(styleId)) {
                         var s = document.createElement('style');
                         s.id = styleId;
-                        s.textContent = 'html, body { background: #000 !important; overflow: hidden !important; } ' +
-                          'aside, header, footer, nav, [class*="sidebar"], [class*="directos"], [class*="channel-list"], [class*="channels"] { display: none !important; } ' +
-                          'video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; object-fit: contain !important; background: #000 !important; z-index: 2147483647 !important; }';
+                        s.textContent = 'html, body { background: #000 !important; overflow: hidden !important; width: 100vw !important; height: 100vh !important; margin: 0 !important; padding: 0 !important; } ' +
+                          'body *:not(video):not(.estadio-video-ancestor) { display: none !important; pointer-events: none !important; visibility: hidden !important; } ' +
+                          '.estadio-video-ancestor { position: static !important; transform: none !important; z-index: auto !important; overflow: visible !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; background: #000 !important; } ' +
+                          'video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; object-fit: contain !important; background: #000 !important; z-index: 2147483647 !important; display: block !important; visibility: visible !important; }';
                         document.head.appendChild(s);
                     }
                 })();
@@ -347,6 +413,9 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
                 (function() {
                     var s = document.getElementById('estadio-tv-cinema');
                     if (s) s.remove();
+                    document.querySelectorAll('.estadio-video-ancestor').forEach(function(el) {
+                        el.classList.remove('estadio-video-ancestor');
+                    });
                 })();
                 """
             }
