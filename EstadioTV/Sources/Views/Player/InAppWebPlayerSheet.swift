@@ -8,7 +8,7 @@ struct InAppWebPlayerSheet: View {
     let url: URL
 
     @State private var isLoading = true
-    @State private var isolateVideo = true
+    @State private var isolateVideo = false
     @State private var showHUD = true
 
     var body: some View {
@@ -17,7 +17,7 @@ struct InAppWebPlayerSheet: View {
 
             WebPlayerRepresentable(
                 url: url,
-                isolateVideo: isolateVideo,
+                isolateVideo: $isolateVideo,
                 isLoading: $isLoading
             )
             .ignoresSafeArea()
@@ -57,20 +57,18 @@ struct InAppWebPlayerSheet: View {
                         ChannelLogoView(url: channel.logoURL, name: channel.name)
                             .frame(width: 36, height: 36)
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(channel.name)
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                Text("EN VIVO")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(.white)
-                                    .fixedSize()
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(EstadioTheme.liveRed, in: Capsule())
-                            }
+                        HStack(spacing: 6) {
+                            Text(channel.name)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text("EN VIVO")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(.white)
+                                .fixedSize()
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(EstadioTheme.liveRed, in: Capsule())
                         }
 
                         Spacer()
@@ -106,11 +104,11 @@ struct InAppWebPlayerSheet: View {
 
 private struct WebPlayerRepresentable: UIViewRepresentable {
     let url: URL
-    let isolateVideo: Bool
+    @Binding var isolateVideo: Bool
     @Binding var isLoading: Bool
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(isLoading: $isLoading)
+        Coordinator(isolateVideo: $isolateVideo, isLoading: $isLoading)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -118,6 +116,7 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         config.websiteDataStore = .default()
+        config.userContentController.add(context.coordinator, name: "estadioVideoReady")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
@@ -132,19 +131,25 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        context.coordinator.isolateVideo = isolateVideo
         if !isLoading {
-            context.coordinator.applyVideoMode(on: webView)
+            context.coordinator.applyVideoMode(on: webView, enabled: isolateVideo)
         }
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        @Binding var isolateVideo: Bool
         @Binding var isLoading: Bool
-        var isolateVideo = true
 
-        init(isLoading: Binding<Bool>) {
+        init(isolateVideo: Binding<Bool>, isLoading: Binding<Bool>) {
+            _isolateVideo = isolateVideo
             _isLoading = isLoading
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "estadioVideoReady" {
+                isolateVideo = true
+            }
         }
 
         func webView(
@@ -160,37 +165,52 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            applyVideoMode(on: webView)
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(0.8))
-                isLoading = false
-                applyVideoMode(on: webView)
-            }
+            isLoading = false
+            startAutoSetup(on: webView)
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
             isLoading = false
         }
 
-        func applyVideoMode(on webView: WKWebView) {
-            let js: String
-            if isolateVideo {
-                js = """
-                (function() {
-                    var styleId = 'estadio-tv-cinema';
-                    var existing = document.getElementById(styleId);
-                    if (!existing) {
-                        var s = document.createElement('style');
-                        s.id = styleId;
-                        s.textContent = 'html, body { background: #000 !important; overflow: hidden !important; } ' +
-                          'header, footer, nav, [class*="cookie"], [id*="cookie"], [class*="banner"], [class*="consent"], #didomi-host { display: none !important; } ' +
-                          'video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; object-fit: contain !important; background: #000 !important; z-index: 2147483647 !important; }';
-                        document.head.appendChild(s);
-                    }
+        private func startAutoSetup(on webView: WKWebView) {
+            let js = """
+            (function() {
+                var attempts = 0;
+                var timer = setInterval(function() {
+                    attempts++;
+                    var consentBtn = document.querySelector('#didomi-notice-agree-button, button[id*="accept"], button[class*="accept"]');
+                    if (consentBtn) { consentBtn.click(); }
                     var v = document.querySelector('video');
                     if (v) {
                         v.setAttribute('playsinline', '');
                         v.play().catch(function(){});
+                        if (v.readyState >= 2 && v.videoWidth > 0) {
+                            window.webkit.messageHandlers.estadioVideoReady.postMessage(true);
+                            clearInterval(timer);
+                        }
+                    }
+                    if (attempts > 30) { clearInterval(timer); }
+                }, 500);
+            })();
+            """
+            webView.evaluateJavaScript(js, completionHandler: nil)
+        }
+
+        func applyVideoMode(on webView: WKWebView, enabled: Bool) {
+            let js: String
+            if enabled {
+                js = """
+                (function() {
+                    var v = document.querySelector('video');
+                    if (!v || v.videoWidth === 0) { return; }
+                    var styleId = 'estadio-tv-cinema';
+                    if (!document.getElementById(styleId)) {
+                        var s = document.createElement('style');
+                        s.id = styleId;
+                        s.textContent = 'html, body { background: #000 !important; overflow: hidden !important; } ' +
+                          'video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; object-fit: contain !important; background: #000 !important; z-index: 2147483647 !important; }';
+                        document.head.appendChild(s);
                     }
                 })();
                 """
