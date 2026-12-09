@@ -3,10 +3,12 @@ import WebKit
 import EstadioCore
 
 struct InAppWebPlayerSheet: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(TDTStore.self) private var tdtStore
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     let initialChannel: TDTChannel
     let url: URL
+    @Binding var isMinimized: Bool
+    let onClose: () -> Void
 
     @State private var currentChannel: TDTChannel
     @State private var currentURL: URL
@@ -14,9 +16,16 @@ struct InAppWebPlayerSheet: View {
     @State private var isolateVideo = true
     @State private var showHUD = true
 
-    init(channel: TDTChannel, url: URL) {
+    init(
+        channel: TDTChannel,
+        url: URL,
+        isMinimized: Binding<Bool>,
+        onClose: @escaping () -> Void
+    ) {
         self.initialChannel = channel
         self.url = url
+        _isMinimized = isMinimized
+        self.onClose = onClose
         _currentChannel = State(initialValue: channel)
         _currentURL = State(initialValue: url)
     }
@@ -26,9 +35,78 @@ struct InAppWebPlayerSheet: View {
     }
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        let miniBottomPadding: CGFloat = horizontalSizeClass == .regular ? 18 : 58
 
+        ZStack(alignment: isMinimized ? .bottomLeading : .center) {
+            if !isMinimized {
+                Color.black.ignoresSafeArea()
+            }
+
+            if isMinimized {
+                HStack(spacing: 12) {
+                    Color.clear
+                        .frame(width: 112, height: 64)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(currentChannel.name)
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(EstadioTheme.liveRed)
+                                .frame(width: 6, height: 6)
+                            Text("WEB • EN VIVO")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.8))
+                        }
+                    }
+
+                    Spacer()
+
+                    Button {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                            isMinimized = false
+                        }
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(.white.opacity(0.14), in: Circle())
+                    }
+                    .accessibilityLabel("Expandir canal")
+
+                    Button {
+                        onClose()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(.white.opacity(0.14), in: Circle())
+                    }
+                    .accessibilityLabel("Cerrar canal")
+                }
+                .padding(8)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16)
+                        .stroke(.white.opacity(0.14), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                        isMinimized = false
+                    }
+                }
+                .frame(maxWidth: horizontalSizeClass == .regular ? 360 : .infinity)
+                .padding(.horizontal, 12)
+                .padding(.bottom, miniBottomPadding)
+            }
+
+            // Única instancia persistente de WebPlayerRepresentable para no recargar el directo ni los anuncios al minimizar.
             WebPlayerRepresentable(
                 url: currentURL,
                 isolateVideo: $isolateVideo,
@@ -37,14 +115,27 @@ struct InAppWebPlayerSheet: View {
                     syncChannelIfNeeded(urlString: detectedURL, title: detectedTitle)
                 }
             )
-            .ignoresSafeArea()
+            .frame(
+                width: isMinimized ? 112 : nil,
+                height: isMinimized ? 64 : nil
+            )
+            .frame(
+                maxWidth: isMinimized ? nil : .infinity,
+                maxHeight: isMinimized ? nil : .infinity
+            )
+            .clipShape(RoundedRectangle(cornerRadius: isMinimized ? 10 : 0))
+            .padding(.leading, isMinimized ? 20 : 0)
+            .padding(.bottom, isMinimized ? miniBottomPadding + 8 : 0)
+            .allowsHitTesting(!isMinimized)
             .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    showHUD.toggle()
+                if !isMinimized {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        showHUD.toggle()
+                    }
                 }
             }
 
-            if isLoading {
+            if !isMinimized && isLoading {
                 VStack(spacing: 12) {
                     ProgressView()
                         .tint(.white)
@@ -57,22 +148,35 @@ struct InAppWebPlayerSheet: View {
                 .background(Color.black.opacity(0.92))
             }
 
-            if showHUD {
+            if !isMinimized && showHUD {
                 VStack {
                     HStack(spacing: 10) {
                         Button {
-                            dismiss()
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                                isMinimized = true
+                            }
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.headline.weight(.bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 42, height: 42)
+                                .background(.ultraThinMaterial, in: Circle())
+                        }
+                        .accessibilityLabel("Minimizar canal")
+
+                        Button {
+                            onClose()
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(.white)
-                                .frame(width: 44, height: 44)
+                                .frame(width: 42, height: 42)
                                 .background(.ultraThinMaterial, in: Circle())
                         }
                         .accessibilityLabel("Cerrar canal")
 
                         ChannelLogoView(url: currentChannel.logoURL, name: currentChannel.name)
-                            .frame(width: 36, height: 36)
+                            .frame(width: 34, height: 34)
 
                         HStack(spacing: 6) {
                             Text(currentChannel.name)
@@ -158,7 +262,14 @@ struct InAppWebPlayerSheet: View {
                 }
             }
         }
-        .statusBarHidden(!showHUD)
+        .statusBarHidden(!isMinimized && !showHUD)
+        .onChange(of: url) { _, newURL in
+            if currentURL != newURL {
+                isLoading = true
+                currentChannel = initialChannel
+                currentURL = newURL
+            }
+        }
     }
 
     private func stepWebChannel(offset: Int) {

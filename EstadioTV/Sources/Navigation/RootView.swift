@@ -34,6 +34,7 @@ struct RootView: View {
     @State private var playerController = StreamPlayerController()
     @State private var showingServerSetup = false
     @State private var webChannel: WebChannelTarget?
+    @State private var isWebMinimized = false
 
     private struct WebChannelTarget: Identifiable {
         let id = UUID()
@@ -93,12 +94,23 @@ struct RootView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .zIndex(10)
             }
+
+            if let webChannel {
+                InAppWebPlayerSheet(
+                    channel: webChannel.channel,
+                    url: webChannel.url,
+                    isMinimized: $isWebMinimized,
+                    onClose: {
+                        self.webChannel = nil
+                        isWebMinimized = false
+                    }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .zIndex(isWebMinimized ? 5 : 10)
+            }
         }
         .sheet(isPresented: $showingServerSetup) {
             ServerFormSheet()
-        }
-        .fullScreenCover(item: $webChannel) { item in
-            InAppWebPlayerSheet(channel: item.channel, url: item.url)
         }
         .onOpenURL { url in
             handleDeepLink(url)
@@ -114,6 +126,8 @@ struct RootView: View {
     }
 
     private func openChannel(_ channel: LiveChannel, catchup: EPGProgram? = nil) {
+        webChannel = nil
+        isWebMinimized = false
         let newReq = PlaybackRequest(channel: channel, catchupProgram: catchup)
         if playbackRequest?.id != newReq.id {
             playerController.stop()
@@ -130,9 +144,15 @@ struct RootView: View {
             playerController.stop()
             LiveActivityManager.endCurrent()
             playbackRequest = nil
+            isPlayerMinimized = false
             webChannel = WebChannelTarget(channel: channel, url: webURL)
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                isWebMinimized = false
+            }
             return
         }
+        webChannel = nil
+        isWebMinimized = false
         let newReq = PlaybackRequest(tdtChannel: channel)
         if playbackRequest?.id != newReq.id {
             playerController.stop()
