@@ -33,10 +33,11 @@ struct RootView: View {
     @State private var isPlayerMinimized = false
     @State private var playerController = StreamPlayerController()
     @State private var showingServerSetup = false
-    @State private var webChannelURL: IdentifiableURL?
+    @State private var webChannel: WebChannelTarget?
 
-    private struct IdentifiableURL: Identifiable {
+    private struct WebChannelTarget: Identifiable {
         let id = UUID()
+        let channel: TDTChannel
         let url: URL
     }
 
@@ -96,9 +97,8 @@ struct RootView: View {
         .sheet(isPresented: $showingServerSetup) {
             ServerFormSheet()
         }
-        .fullScreenCover(item: $webChannelURL) { item in
-            InAppWebPlayerSheet(url: item.url)
-                .ignoresSafeArea()
+        .fullScreenCover(item: $webChannel) { item in
+            InAppWebPlayerSheet(channel: item.channel, url: item.url)
         }
         .onOpenURL { url in
             handleDeepLink(url)
@@ -130,7 +130,7 @@ struct RootView: View {
             playerController.stop()
             LiveActivityManager.endCurrent()
             playbackRequest = nil
-            webChannelURL = IdentifiableURL(url: webURL)
+            webChannel = WebChannelTarget(channel: channel, url: webURL)
             return
         }
         let newReq = PlaybackRequest(tdtChannel: channel)
