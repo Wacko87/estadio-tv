@@ -686,7 +686,8 @@ struct PlayerSheetView: View {
                         primaryController.isRadioMode.toggle()
                         primaryController.updateNowPlaying(
                             channelName: currentDisplayName,
-                            programTitle: currentProgramTitle
+                            programTitle: currentProgramTitle,
+                            artworkURL: currentLogoURL
                         )
                     } label: {
                         Label(
@@ -846,7 +847,8 @@ struct PlayerSheetView: View {
                 url: url,
                 bufferProfile: store.bufferProfile,
                 channelName: channel.name,
-                programTitle: title
+                programTitle: title,
+                artworkURL: channel.safeIconURL
             )
             updateAudioMuteState()
 
@@ -854,11 +856,13 @@ struct PlayerSheetView: View {
             guard tdtOptionIndex < channel.streamURLs.count else { return }
             let url = channel.streamURLs[tdtOptionIndex]
             let title = tdtStore.currentProgram(for: channel)?.title
+            primaryController.isRadioMode = channel.isRadio
             primaryController.play(
                 url: url,
                 bufferProfile: store.bufferProfile,
                 channelName: channel.name,
-                programTitle: title
+                programTitle: title,
+                artworkURL: channel.logoURL
             )
             updateAudioMuteState()
         }

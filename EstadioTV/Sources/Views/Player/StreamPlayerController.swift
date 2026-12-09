@@ -4,6 +4,9 @@ import MediaPlayer
 import Network
 import Observation
 import EstadioCore
+#if canImport(UIKit)
+import UIKit
+#endif
 
 @MainActor
 @Observable
@@ -55,6 +58,7 @@ final class StreamPlayerController {
     private var stallWatchdogTask: Task<Void, Never>?
     private var sleepTimerTask: Task<Void, Never>?
     private var delayTask: Task<Void, Never>?
+    private var artworkTask: Task<Void, Never>?
     private var pathMonitor: NWPathMonitor?
 
     private var currentURL: URL?
@@ -62,12 +66,23 @@ final class StreamPlayerController {
     private var hasStartedPlaying = false
     private var retryCount = 0
     private let maxRetries = 4
+    private var remoteCommandsConfigured = false
+    private var nowPlayingChannelName: String?
+    private var nowPlayingProgramTitle: String?
+    private var nowPlayingArtworkURL: URL?
+    private var nowPlayingArtwork: MPMediaItemArtwork?
 
     init() {
         player.automaticallyWaitsToMinimizeStalling = true
     }
 
-    func play(url: URL, bufferProfile: BufferProfile = .maximumStability, channelName: String? = nil, programTitle: String? = nil) {
+    func play(
+        url: URL,
+        bufferProfile: BufferProfile = .maximumStability,
+        channelName: String? = nil,
+        programTitle: String? = nil,
+        artworkURL: URL? = nil
+    ) {
         currentURL = url
         currentBufferProfile = bufferProfile
         hasStartedPlaying = false
@@ -79,22 +94,64 @@ final class StreamPlayerController {
         configureAudioSession()
         configureRemoteCommands()
         if let channelName {
-            updateNowPlaying(channelName: channelName, programTitle: programTitle)
+            updateNowPlaying(channelName: channelName, programTitle: programTitle, artworkURL: artworkURL)
         }
         startNetworkMonitor()
         startStream(url: url)
     }
 
-    func updateNowPlaying(channelName: String, programTitle: String?) {
+    func updateNowPlaying(channelName: String, programTitle: String?, artworkURL: URL? = nil) {
+        nowPlayingChannelName = channelName
+        let cleanTitle = programTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        nowPlayingProgramTitle = (cleanTitle?.isEmpty == false) ? cleanTitle : nil
+
+        if artworkURL != nowPlayingArtworkURL {
+            nowPlayingArtworkURL = artworkURL
+            nowPlayingArtwork = nil
+            artworkTask?.cancel()
+            artworkTask = nil
+
+            if let artworkURL {
+                artworkTask = Task { [weak self] in
+                    guard let (data, response) = try? await URLSession.shared.data(from: artworkURL),
+                          let http = response as? HTTPURLResponse,
+                          (200..<300).contains(http.statusCode),
+                          !Task.isCancelled else {
+                        return
+                    }
+                    #if canImport(UIKit)
+                    guard let image = UIImage(data: data) else { return }
+                    let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                    await MainActor.run {
+                        guard let self, self.nowPlayingArtworkURL == artworkURL else { return }
+                        self.nowPlayingArtwork = artwork
+                        self.refreshNowPlayingInfo()
+                    }
+                    #endif
+                }
+            }
+        }
+
+        refreshNowPlayingInfo()
+    }
+
+    private func refreshNowPlayingInfo() {
         #if os(iOS) || os(tvOS)
+        guard let channelName = nowPlayingChannelName else { return }
+        let title = nowPlayingProgramTitle ?? channelName
+        let artist = nowPlayingProgramTitle != nil ? channelName : "Estadio TV"
+        let isPlaying = player.timeControlStatus == .playing
+
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: programTitle ?? channelName,
-            MPMediaItemPropertyArtist: channelName,
+            MPMediaItemPropertyTitle: title,
+            MPMediaItemPropertyArtist: artist,
+            MPMediaItemPropertyAlbumTitle: isRadioMode ? "Estadio TV • Radio" : "Estadio TV • En Directo",
             MPNowPlayingInfoPropertyIsLiveStream: true,
-            MPNowPlayingInfoPropertyPlaybackRate: 1.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyMediaType: isRadioMode ? MPNowPlayingInfoMediaType.audio.rawValue : MPNowPlayingInfoMediaType.video.rawValue
         ]
-        if isRadioMode {
-            info[MPMediaItemPropertyAlbumTitle] = "Estadio TV • Modo Radio"
+        if let artwork = nowPlayingArtwork {
+            info[MPMediaItemPropertyArtwork] = artwork
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         #endif
@@ -107,6 +164,12 @@ final class StreamPlayerController {
         sleepTimerTargetDate = nil
         delayTask?.cancel()
         delayTask = nil
+        artworkTask?.cancel()
+        artworkTask = nil
+        nowPlayingChannelName = nil
+        nowPlayingProgramTitle = nil
+        nowPlayingArtworkURL = nil
+        nowPlayingArtwork = nil
         liveDelaySeconds = 0
         pathMonitor?.cancel()
         pathMonitor = nil
@@ -135,18 +198,44 @@ final class StreamPlayerController {
 
     private func configureRemoteCommands() {
         #if os(iOS) || os(tvOS)
+        guard !remoteCommandsConfigured else { return }
+        remoteCommandsConfigured = true
+        #if os(iOS)
+        UIApplication.shared.beginReceivingRemoteControlEvents()
+        #endif
         let center = MPRemoteCommandCenter.shared()
         center.playCommand.isEnabled = true
         center.pauseCommand.isEnabled = true
+        center.togglePlayPauseCommand.isEnabled = true
+        center.changePlaybackPositionCommand.isEnabled = false
+        center.skipForwardCommand.isEnabled = false
+        center.skipBackwardCommand.isEnabled = false
+        center.nextTrackCommand.isEnabled = false
+        center.previousTrackCommand.isEnabled = false
+
         center.playCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.player.play()
+                self?.refreshNowPlayingInfo()
             }
             return .success
         }
         center.pauseCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.player.pause()
+                self?.refreshNowPlayingInfo()
+            }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.player.timeControlStatus == .playing {
+                    self.player.pause()
+                } else {
+                    self.player.play()
+                }
+                self.refreshNowPlayingInfo()
             }
             return .success
         }
@@ -311,6 +400,7 @@ final class StreamPlayerController {
             hasStartedPlaying = true
             retryCount = 0
             state = .playing
+            refreshNowPlayingInfo()
         case .waitingToPlayAtSpecifiedRate:
             if case .playing = state {
                 state = .buffering
@@ -319,6 +409,7 @@ final class StreamPlayerController {
         case .paused:
             stallWatchdogTask?.cancel()
             stallWatchdogTask = nil
+            refreshNowPlayingInfo()
         @unknown default:
             break
         }
@@ -341,6 +432,7 @@ final class StreamPlayerController {
         case .readyToPlay:
             state = .playing
             applyRadioMode()
+            refreshNowPlayingInfo()
             Task { await refreshMediaTracks() }
         case .failed:
             triggerReconnect(reason: errorMessage ?? "No se pudo conectar con la emisión en directo.")
