@@ -9,14 +9,20 @@ struct InAppWebPlayerSheet: View {
     let url: URL
 
     @State private var currentChannel: TDTChannel
+    @State private var currentURL: URL
     @State private var isLoading = true
-    @State private var isolateVideo = false
+    @State private var isolateVideo = true
     @State private var showHUD = true
 
     init(channel: TDTChannel, url: URL) {
         self.initialChannel = channel
         self.url = url
         _currentChannel = State(initialValue: channel)
+        _currentURL = State(initialValue: url)
+    }
+
+    private var webChannels: [TDTChannel] {
+        tdtStore.tvChannels.filter { $0.isWebOnly }
     }
 
     var body: some View {
@@ -24,13 +30,9 @@ struct InAppWebPlayerSheet: View {
             Color.black.ignoresSafeArea()
 
             WebPlayerRepresentable(
-                url: url,
-                availableChannels: tdtStore.tvChannels,
+                url: currentURL,
                 isolateVideo: $isolateVideo,
-                isLoading: $isLoading,
-                onChannelDetected: { detected in
-                    currentChannel = detected
-                }
+                isLoading: $isLoading
             )
             .ignoresSafeArea()
             .onTapGesture {
@@ -54,7 +56,7 @@ struct InAppWebPlayerSheet: View {
 
             if showHUD {
                 VStack {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         Button {
                             dismiss()
                         } label: {
@@ -91,6 +93,7 @@ struct InAppWebPlayerSheet: View {
                             Label(isolateVideo ? "Ver web" : "Modo cine", systemImage: isolateVideo ? "safari" : "play.rectangle.fill")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.white)
+                                .fixedSize()
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                                 .background(.ultraThinMaterial, in: Capsule())
@@ -106,28 +109,75 @@ struct InAppWebPlayerSheet: View {
                             endPoint: .bottom
                         )
                     )
+
                     Spacer()
+
+                    if webChannels.count > 1 {
+                        HStack(spacing: 12) {
+                            Button {
+                                stepWebChannel(offset: -1)
+                            } label: {
+                                Label("Anterior", systemImage: "chevron.left")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .fixedSize()
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                            }
+
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(EstadioTheme.liveRed)
+                                .frame(maxWidth: .infinity, maxHeight: 3)
+
+                            Button {
+                                stepWebChannel(offset: 1)
+                            } label: {
+                                Label("Siguiente", systemImage: "chevron.right")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .fixedSize()
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(.ultraThinMaterial, in: Capsule())
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 16)
+                        .background(
+                            LinearGradient(
+                                colors: [.clear, .black.opacity(0.8)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    }
                 }
             }
         }
         .statusBarHidden(!showHUD)
     }
+
+    private func stepWebChannel(offset: Int) {
+        guard !webChannels.isEmpty,
+              let idx = webChannels.firstIndex(where: { $0.id == currentChannel.id }) else {
+            return
+        }
+        let next = webChannels[(idx + offset + webChannels.count) % webChannels.count]
+        guard let nextURL = next.webURL else { return }
+        isLoading = true
+        currentChannel = next
+        currentURL = nextURL
+    }
 }
 
 private struct WebPlayerRepresentable: UIViewRepresentable {
     let url: URL
-    let availableChannels: [TDTChannel]
     @Binding var isolateVideo: Bool
     @Binding var isLoading: Bool
-    let onChannelDetected: (TDTChannel) -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(
-            availableChannels: availableChannels,
-            isolateVideo: $isolateVideo,
-            isLoading: $isLoading,
-            onChannelDetected: onChannelDetected
-        )
+        Coordinator(url: url, isolateVideo: $isolateVideo, isLoading: $isLoading)
     }
 
     func makeUIView(context: Context) -> WKWebView {
@@ -144,14 +194,17 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
         webView.scrollView.backgroundColor = .black
         webView.allowsBackForwardNavigationGestures = false
         webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
-        context.coordinator.observeMetadata(on: webView)
 
         webView.load(URLRequest(url: url))
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
-        context.coordinator.availableChannels = availableChannels
+        if context.coordinator.loadedURL != url {
+            context.coordinator.loadedURL = url
+            webView.load(URLRequest(url: url))
+            return
+        }
         if !isLoading {
             context.coordinator.applyVideoMode(on: webView, enabled: isolateVideo)
         }
@@ -159,53 +212,14 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
 
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
-        var availableChannels: [TDTChannel]
+        var loadedURL: URL
         @Binding var isolateVideo: Bool
         @Binding var isLoading: Bool
-        let onChannelDetected: (TDTChannel) -> Void
-        private var urlObservation: NSKeyValueObservation?
-        private var titleObservation: NSKeyValueObservation?
 
-        init(
-            availableChannels: [TDTChannel],
-            isolateVideo: Binding<Bool>,
-            isLoading: Binding<Bool>,
-            onChannelDetected: @escaping (TDTChannel) -> Void
-        ) {
-            self.availableChannels = availableChannels
+        init(url: URL, isolateVideo: Binding<Bool>, isLoading: Binding<Bool>) {
+            self.loadedURL = url
             _isolateVideo = isolateVideo
             _isLoading = isLoading
-            self.onChannelDetected = onChannelDetected
-        }
-
-        func observeMetadata(on webView: WKWebView) {
-            urlObservation = webView.observe(\.url, options: [.new]) { [weak self] _, change in
-                let newURL = change.newValue ?? nil
-                Task { @MainActor [weak self] in
-                    self?.detectChannel(url: newURL, title: webView.title)
-                }
-            }
-            titleObservation = webView.observe(\.title, options: [.new]) { [weak self] _, change in
-                let newTitle = change.newValue ?? nil
-                Task { @MainActor [weak self] in
-                    self?.detectChannel(url: webView.url, title: newTitle)
-                }
-            }
-        }
-
-        private func detectChannel(url: URL?, title: String?) {
-            let urlLower = url?.absoluteString.lowercased() ?? ""
-            let titleLower = title?.lowercased() ?? ""
-
-            if let match = availableChannels.first(where: { ch in
-                if let webHost = ch.webURL?.host?.lowercased(), urlLower.contains(webHost) {
-                    return true
-                }
-                let nameKey = ch.name.lowercased()
-                return !nameKey.isEmpty && (urlLower.contains(nameKey.replacingOccurrences(of: " ", with: "")) || titleLower.contains(nameKey))
-            }) {
-                onChannelDetected(match)
-            }
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -223,6 +237,10 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
                   scheme == "https" || scheme == "http" else {
                 return .cancel
             }
+            // Bloquea que el usuario navegue por enlaces de la web a otros canales/artículos.
+            if navigationAction.navigationType == .linkActivated {
+                return .cancel
+            }
             return .allow
         }
 
@@ -238,6 +256,13 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
         private func startAutoSetup(on webView: WKWebView) {
             let js = """
             (function() {
+                var hideAsideId = 'estadio-hide-sidebars';
+                if (!document.getElementById(hideAsideId)) {
+                    var hs = document.createElement('style');
+                    hs.id = hideAsideId;
+                    hs.textContent = 'aside, header, footer, nav, [class*="sidebar"], [class*="directos"], [class*="channel-list"], [class*="channels"], [class*="rail"], [class*="related"] { display: none !important; pointer-events: none !important; }';
+                    document.head.appendChild(hs);
+                }
                 var attempts = 0;
                 var timer = setInterval(function() {
                     attempts++;
@@ -271,6 +296,7 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
                         var s = document.createElement('style');
                         s.id = styleId;
                         s.textContent = 'html, body { background: #000 !important; overflow: hidden !important; } ' +
+                          'aside, header, footer, nav, [class*="sidebar"], [class*="directos"], [class*="channel-list"], [class*="channels"] { display: none !important; } ' +
                           'video { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; object-fit: contain !important; background: #000 !important; z-index: 2147483647 !important; }';
                         document.head.appendChild(s);
                     }
