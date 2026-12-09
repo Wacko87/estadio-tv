@@ -195,7 +195,7 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
         webView.allowsBackForwardNavigationGestures = false
         webView.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
-        webView.load(URLRequest(url: url))
+        context.coordinator.installContentBlockerAndLoad(url: url, on: webView)
         return webView
     }
 
@@ -220,6 +220,38 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
             self.loadedURL = url
             _isolateVideo = isolateVideo
             _isLoading = isLoading
+        }
+
+        func installContentBlockerAndLoad(url: URL, on webView: WKWebView) {
+            let rulesJSON = """
+            [
+              {"trigger":{"url-filter":".*doubleclick\\\\.net.*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*googlesyndication\\\\.com.*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*googleadservices\\\\.com.*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*imasdk\\\\.googleapis\\\\.com.*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*taboola\\\\.com.*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*outbrain\\\\.com.*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*criteo\\\\.(com|net).*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*pubmatic\\\\.com.*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*smartadserver\\\\.com.*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*adnxs\\\\.com.*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*teads\\\\.tv.*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*rubiconproject\\\\.com.*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*scorecardresearch\\\\.com.*"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":".*moatads\\\\.com.*"},"action":{"type":"block"}}
+            ]
+            """
+            WKContentRuleListStore.default().compileContentRuleList(
+                forIdentifier: "EstadioAdBlock",
+                encodedContentRuleList: rulesJSON
+            ) { ruleList, _ in
+                Task { @MainActor in
+                    if let ruleList {
+                        webView.configuration.userContentController.add(ruleList)
+                    }
+                    webView.load(URLRequest(url: url))
+                }
+            }
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -268,16 +300,24 @@ private struct WebPlayerRepresentable: UIViewRepresentable {
                     attempts++;
                     var consentBtn = document.querySelector('#didomi-notice-agree-button, button[id*="accept"], button[class*="accept"]');
                     if (consentBtn) { consentBtn.click(); }
+                    var skipBtn = document.querySelector('[class*="skip"], [id*="skip"], button[aria-label*="Saltar"], button[aria-label*="Skip"]');
+                    if (skipBtn) { skipBtn.click(); }
                     var v = document.querySelector('video');
                     if (v) {
                         v.setAttribute('playsinline', '');
+                        var isAdPlaying = isFinite(v.duration) && v.duration > 0 && v.duration < 90;
+                        v.muted = isAdPlaying;
+                        if (isAdPlaying && v.playbackRate < 2.0) {
+                            try { v.playbackRate = 2.0; } catch(e) {}
+                        } else if (!isAdPlaying && v.playbackRate !== 1.0) {
+                            try { v.playbackRate = 1.0; } catch(e) {}
+                        }
                         v.play().catch(function(){});
-                        if (v.readyState >= 2 && v.videoWidth > 0) {
+                        if (v.readyState >= 2 && v.videoWidth > 0 && !isAdPlaying) {
                             window.webkit.messageHandlers.estadioVideoReady.postMessage(true);
-                            clearInterval(timer);
                         }
                     }
-                    if (attempts > 30) { clearInterval(timer); }
+                    if (attempts > 120) { clearInterval(timer); }
                 }, 500);
             })();
             """
