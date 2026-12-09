@@ -32,6 +32,24 @@ struct ServerFormSheet: View {
         return hasURL && hasUser && hasPass
     }
 
+    private var isInsecureExternalHTTP: Bool {
+        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard trimmed.hasPrefix("http://"),
+              let host = URL(string: trimmed)?.host?.lowercased() else {
+            return false
+        }
+        if host == "localhost" || host.hasSuffix(".local") || host.hasPrefix("127.") || host.hasPrefix("192.168.") || host.hasPrefix("10.") {
+            return false
+        }
+        if host.hasPrefix("172.") {
+            let parts = host.split(separator: ".")
+            if parts.count >= 2, let second = Int(parts[1]), (16...31).contains(second) {
+                return false
+            }
+        }
+        return true
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -42,6 +60,14 @@ struct ServerFormSheet: View {
                         .keyboardType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    if isInsecureExternalHTTP {
+                        Label(
+                            "Conexión HTTP sin cifrar: tus credenciales viajarán en texto plano fuera de tu red local. Se recomienda https://.",
+                            systemImage: "exclamationmark.triangle.fill"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(EstadioTheme.gold)
+                    }
                     TextField("Usuario", text: $username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()

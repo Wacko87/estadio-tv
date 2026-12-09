@@ -35,8 +35,8 @@ targets:
         embed: true
     settings:
       base:
-        MARKETING_VERSION: "1.4.11"
-        CURRENT_PROJECT_VERSION: "22"
+        MARKETING_VERSION: "1.4.12"
+        CURRENT_PROJECT_VERSION: "23"
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: EstadioTV/Resources/EstadioTV.entitlements
         INFOPLIST_KEY_CFBundleDisplayName: "Estadio TV"
@@ -47,7 +47,7 @@ targets:
         INFOPLIST_KEY_UIBackgroundModes: "audio"
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_NSFaceIDUsageDescription: "Protege el acceso a la configuración de servidores Xtream y datos locales de Estadio TV."
-        INFOPLIST_KEY_NSAppTransportSecurity: '{"NSAllowsArbitraryLoads": true}'
+        INFOPLIST_KEY_NSAppTransportSecurity: '{"NSAllowsArbitraryLoadsForMedia": true, "NSAllowsLocalNetworking": true}'
         PRODUCT_BUNDLE_IDENTIFIER: com.estadiotv.app
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -68,8 +68,8 @@ targets:
         product: EstadioCore
     settings:
       base:
-        MARKETING_VERSION: "1.4.11"
-        CURRENT_PROJECT_VERSION: "22"
+        MARKETING_VERSION: "1.4.12"
+        CURRENT_PROJECT_VERSION: "23"
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_ENTITLEMENTS: EstadioWidget/Resources/EstadioWidget.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.estadiotv.app.widget

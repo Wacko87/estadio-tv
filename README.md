@@ -20,7 +20,7 @@
 
 | En Directo (iPhone) | Reproductor + Zapping Rápido | Guía EPG (iPad) |
 | :---: | :---: | :---: |
-| <img src="docs/media/screen-live-iphone.jpg" alt="En Directo iPhone" width="240" /> | <img src="docs/media/screen-player-zapping.jpg" alt="Reproductor con Zapping Rápido" width="420" /> | <img src="docs/media/screen-epg-ipad.jpg" alt="Guía EPG iPad" width="380" /> |
+| <img src="docs/media/screen-live-iphone.webp" alt="En Directo iPhone" width="240" /> | <img src="docs/media/screen-player-zapping.webp" alt="Reproductor con Zapping Rápido" width="420" /> | <img src="docs/media/screen-epg-ipad.webp" alt="Guía EPG iPad" width="380" /> |
 
 ---
 
