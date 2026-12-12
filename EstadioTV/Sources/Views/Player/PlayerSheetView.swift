@@ -60,12 +60,8 @@ struct PlayerSheetView: View {
     let onMinimize: () -> Void
     let onClose: () -> Void
 
-    @State private var currentSource: PlaybackSource
-    @State private var secondaryChannel: LiveChannel?
-    @State private var secondaryController = StreamPlayerController()
+    @State private var session: StreamSessionEngine
 
-    @State private var isMultiview = false
-    @State private var audioFocusOnPrimary = true
     @State private var showHUD = true
     @State private var showZappingDrawer = false
     @State private var selectingForSecondary = false
@@ -74,9 +70,6 @@ struct PlayerSheetView: View {
 
     @State private var gestureIndicator: (icon: String, value: Double)?
     @State private var dragStartValue: Double?
-    @State private var triedBackupIDs: Set<Int> = []
-    @State private var tdtOptionIndex = 0
-    @State private var failoverBannerText: String?
 
     init(
         request: PlaybackRequest,
@@ -88,8 +81,15 @@ struct PlayerSheetView: View {
         self.primaryController = primaryController
         self.onMinimize = onMinimize
         self.onClose = onClose
-        _currentSource = State(initialValue: request.source)
+        _session = State(
+            initialValue: StreamSessionEngine(
+                initialSource: request.source,
+                primaryController: primaryController
+            )
+        )
     }
+
+    private var currentSource: PlaybackSource { session.currentSource }
 
     private var videoGravity: AVLayerVideoGravity {
         isAspectFill ? .resizeAspectFill : .resizeAspect
@@ -147,7 +147,7 @@ struct PlayerSheetView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if isMultiview {
+            if session.isMultiview {
                 multiviewContent
             } else {
                 singleVideoLayer(
@@ -170,7 +170,7 @@ struct PlayerSheetView: View {
                 .transition(.opacity)
             }
 
-            if let failoverBannerText {
+            if let failoverBannerText = session.bannerText {
                 VStack {
                     Text(failoverBannerText)
                         .font(.caption.weight(.semibold))
@@ -196,7 +196,7 @@ struct PlayerSheetView: View {
                         channels: store.visibleChannels,
                         favoriteIDs: store.favoriteStreamIDs,
                         activeChannelID: request.xtreamChannel?.streamID ?? -1,
-                        secondaryChannelID: secondaryChannel?.streamID,
+                        secondaryChannelID: session.secondaryChannel?.streamID,
                         currentProgramFor: { store.currentProgram(for: $0) },
                         isSelectingSecondary: selectingForSecondary,
                         onSelectChannel: { selected in
@@ -222,24 +222,21 @@ struct PlayerSheetView: View {
         .statusBarHidden(!showHUD)
         .task {
             if primaryController.state == .idle {
-                startPrimaryStream(source: currentSource)
+                session.startPrimaryStream(store: store, tdtStore: tdtStore)
             }
             scheduleHUDHide()
         }
         .onChange(of: request.id) {
-            currentSource = request.source
-            triedBackupIDs = []
-            tdtOptionIndex = 0
-            startPrimaryStream(source: request.source)
+            session.load(source: request.source, store: store, tdtStore: tdtStore)
         }
         .onChange(of: primaryController.state) { _, newState in
             if case .failed = newState {
-                attemptBackupFailover()
+                session.attemptFailover(store: store, tdtStore: tdtStore)
             }
         }
         .onDisappear {
             hudHideTask?.cancel()
-            secondaryController.stop()
+            session.stopSecondary()
         }
     }
 
@@ -266,7 +263,7 @@ struct PlayerSheetView: View {
                     NativeVideoPlayerView(
                         player: controller.player,
                         videoGravity: videoGravity,
-                        allowsPiP: !isMultiview,
+                        allowsPiP: !session.isMultiview,
                         onReadyForDisplayChange: { ready in
                             controller.isVideoReadyForDisplay = ready
                         }
@@ -346,23 +343,21 @@ struct PlayerSheetView: View {
                     multiviewPane(
                         controller: primaryController,
                         channel: ch,
-                        isAudioActive: audioFocusOnPrimary,
+                        isAudioActive: session.audioFocusOnPrimary,
                         label: "PANTALLA 1"
                     ) {
-                        audioFocusOnPrimary = true
-                        updateAudioMuteState()
+                        session.setAudioFocus(onPrimary: true)
                     }
                 }
 
-                if let secondaryChannel {
+                if let secondaryChannel = session.secondaryChannel {
                     multiviewPane(
-                        controller: secondaryController,
+                        controller: session.secondaryController,
                         channel: secondaryChannel,
-                        isAudioActive: !audioFocusOnPrimary,
+                        isAudioActive: !session.audioFocusOnPrimary,
                         label: "PANTALLA 2"
                     ) {
-                        audioFocusOnPrimary = false
-                        updateAudioMuteState()
+                        session.setAudioFocus(onPrimary: false)
                     }
                 } else {
                     Button {
@@ -487,7 +482,7 @@ struct PlayerSheetView: View {
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
                 Button("Reintentar") {
-                    startPrimaryStream(source: currentSource)
+                    session.startPrimaryStream(store: store, tdtStore: tdtStore)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(EstadioTheme.liveRed)
@@ -515,7 +510,7 @@ struct PlayerSheetView: View {
         VStack {
             HStack(spacing: 10) {
                 Button {
-                    secondaryController.stop()
+                    session.stopSecondary()
                     onMinimize()
                 } label: {
                     Image(systemName: "chevron.down")
@@ -710,13 +705,10 @@ struct PlayerSheetView: View {
                             let title = store.currentProgram(for: xtreamCh.streamID)?.title
                             store.addMomentBookmark(channel: xtreamCh, programTitle: title)
                             withAnimation(.easeInOut(duration: 0.2)) {
-                                failoverBannerText = "Momento guardado • \(Date.now.formatted(date: .omitted, time: .standard))"
-                            }
-                            Task {
-                                try? await Task.sleep(for: .seconds(2.5))
-                                await MainActor.run {
-                                    withAnimation { failoverBannerText = nil }
-                                }
+                                session.showBanner(
+                                    "Momento guardado • \(Date.now.formatted(date: .omitted, time: .standard))",
+                                    duration: .seconds(2.5)
+                                )
                             }
                         } label: {
                             Label("Guardar momento", systemImage: "bookmark")
@@ -726,19 +718,13 @@ struct PlayerSheetView: View {
                     if horizontalSizeClass == .regular {
                         Button {
                             withAnimation(.easeInOut(duration: 0.2)) {
-                                isMultiview.toggle()
-                                if !isMultiview {
-                                    secondaryController.stop()
-                                    secondaryChannel = nil
-                                    audioFocusOnPrimary = true
-                                    updateAudioMuteState()
-                                } else if secondaryChannel == nil {
+                                if session.toggleMultiview() {
                                     selectingForSecondary = true
                                     showZappingDrawer = true
                                 }
                             }
                         } label: {
-                            Label(isMultiview ? "Salir de Multivista" : "Multivista 2x", systemImage: "rectangle.split.2x1")
+                            Label(session.isMultiview ? "Salir de Multivista" : "Multivista 2x", systemImage: "rectangle.split.2x1")
                         }
                     }
                 } label: {
@@ -823,132 +809,18 @@ struct PlayerSheetView: View {
 
     // MARK: - Acciones de reproducción
 
-    private func startPrimaryStream(source: PlaybackSource) {
-        switch source {
-        case .xtream(let channel, let catchup):
-            guard let server = store.activeServer,
-                  let password = store.password(for: server) else {
-                return
-            }
-
-            let targetURL: URL?
-            if let catchup {
-                let minutes = max(Int(catchup.end.timeIntervalSince(catchup.start) / 60), 30)
-                targetURL = channel.timeshiftURL(server: server, password: password, start: catchup.start, durationMinutes: minutes)
-                    ?? channel.streamURL(server: server, password: password)
-            } else {
-                targetURL = channel.streamURL(server: server, password: password)
-            }
-
-            guard let url = targetURL else { return }
-            store.markAsWatched(streamID: channel.streamID)
-            let title = catchup?.title ?? store.currentProgram(for: channel.streamID)?.title
-            primaryController.play(
-                url: url,
-                bufferProfile: store.bufferProfile,
-                channelName: channel.name,
-                programTitle: title,
-                artworkURL: channel.safeIconURL
-            )
-            updateAudioMuteState()
-
-        case .tdt(let channel):
-            guard tdtOptionIndex < channel.streamURLs.count else { return }
-            let url = channel.streamURLs[tdtOptionIndex]
-            let title = tdtStore.currentProgram(for: channel)?.title
-            primaryController.isRadioMode = channel.isRadio
-            primaryController.play(
-                url: url,
-                bufferProfile: store.bufferProfile,
-                channelName: channel.name,
-                programTitle: title,
-                artworkURL: channel.logoURL
-            )
-            updateAudioMuteState()
-        }
-    }
-
-    private func attemptBackupFailover() {
-        switch currentSource {
-        case .xtream(let channel, _):
-            triedBackupIDs.insert(channel.streamID)
-            let backups = store.backupChannels(for: channel)
-            guard let nextBackup = backups.first(where: { !triedBackupIDs.contains($0.streamID) }) else {
-                return
-            }
-            triedBackupIDs.insert(nextBackup.streamID)
-            withAnimation(.easeInOut(duration: 0.25)) {
-                failoverBannerText = "Canal sin señal • Saltando a espejo: \(nextBackup.name)"
-            }
-            switchPrimaryChannel(to: nextBackup)
-            Task {
-                try? await Task.sleep(for: .seconds(4))
-                await MainActor.run {
-                    withAnimation { failoverBannerText = nil }
-                }
-            }
-        case .tdt(let channel):
-            let nextIndex = tdtOptionIndex + 1
-            guard nextIndex < channel.streamURLs.count else { return }
-            tdtOptionIndex = nextIndex
-            withAnimation(.easeInOut(duration: 0.25)) {
-                failoverBannerText = "Probando fuente alternativa \(nextIndex + 1)…"
-            }
-            startPrimaryStream(source: currentSource)
-            Task {
-                try? await Task.sleep(for: .seconds(3))
-                await MainActor.run {
-                    withAnimation { failoverBannerText = nil }
-                }
-            }
-        }
-    }
-
     private func switchPrimaryChannel(to channel: LiveChannel) {
-        currentSource = .xtream(channel, catchup: nil)
-        startPrimaryStream(source: currentSource)
+        session.switchPrimaryChannel(to: channel, store: store, tdtStore: tdtStore)
     }
 
     private func switchSecondaryChannel(to channel: LiveChannel) {
-        guard let server = store.activeServer,
-              let password = store.password(for: server),
-              let url = channel.streamURL(server: server, password: password) else {
-            return
-        }
-        secondaryChannel = channel
-        secondaryController.play(url: url, bufferProfile: store.bufferProfile)
-        updateAudioMuteState()
+        session.switchSecondaryChannel(to: channel, store: store)
     }
 
     private func stepChannel(offset: Int) {
-        switch currentSource {
-        case .xtream(let ch, _):
-            let list = zappingList
-            guard !list.isEmpty,
-                  let currentIndex = list.firstIndex(where: { $0.streamID == ch.streamID }) else {
-                return
-            }
-            let nextIndex = (currentIndex + offset + list.count) % list.count
-            switchPrimaryChannel(to: list[nextIndex])
-            scheduleHUDHide()
-
-        case .tdt(let ch):
-            let list = (ch.isRadio ? tdtStore.radioChannels : tdtStore.tvChannels).filter { !$0.isWebOnly }
-            guard !list.isEmpty,
-                  let currentIndex = list.firstIndex(where: { $0.id == ch.id }) else {
-                return
-            }
-            let nextIndex = (currentIndex + offset + list.count) % list.count
-            tdtOptionIndex = 0
-            currentSource = .tdt(list[nextIndex])
-            startPrimaryStream(source: currentSource)
+        if session.stepChannel(offset: offset, xtreamList: zappingList, store: store, tdtStore: tdtStore) {
             scheduleHUDHide()
         }
-    }
-
-    private func updateAudioMuteState() {
-        primaryController.isMuted = isMultiview ? !audioFocusOnPrimary : false
-        secondaryController.isMuted = isMultiview ? audioFocusOnPrimary : true
     }
 
     private func scheduleHUDHide() {

@@ -1,8 +1,8 @@
 # BUILD_PLAN — Estadio TV
 
 ## Estado Actual (máx. 3 líneas)
-- **Fase:** Fase 4 completada (AppIcon integrado, builds iPhone/iPad OK y auditoría limpia)
-- **Última verificación local:** `swift test` (5/5 OK), `xcodebuild` iPhone 17 OK con Watchdog anti-cortes y `BufferProfile`
+- **Fase:** Fase 5 activa (v1.4.13 build 24 — Arquitectura modularizada y publicada en Sideload/GitHub)
+- **Última verificación local:** `swift test` (8/8 OK), `xcodebuild` Debug iPhone 17 + Release `generic/platform=iOS` OK
 - **Bloqueos:** Ninguno
 
 ## Mapa de Archivos Vivo (1 línea por archivo clave)
@@ -17,7 +17,11 @@
 - `EstadioTV/Sources/Views/Player/StreamPlayerController.swift` — Motor `AVPlayer` + `AVAudioSession` `.playback` y reintento automático.
 - `EstadioTV/Sources/Views/Player/NativeVideoPlayerView.swift` — Wrapper `AVPlayerViewController` (PiP) y `AVRoutePickerView` (AirPlay).
 - `EstadioTV/Sources/Views/Player/QuickZappingDrawer.swift` — Cajón lateral de zapping rápido y selección de Pantalla 2.
+- `EstadioTV/Sources/Services/PlaybackSession.swift` — Módulo unificado de sesión de reproducción (nativa + web) y estado de mini-reproductor.
+- `EstadioTV/Sources/Services/StreamSessionEngine.swift` — Orquestación de failover/espejos, stepping y multivista 2x.
+- `EstadioTV/Sources/Services/WebPlayerEngine.swift` — Motor `WKWebView` con bloqueo de anuncios, modo cine DOM y sincronización SPA.
 - `EstadioTV/Sources/Views/Player/PlayerSheetView.swift` — HUD deportivo, Último canal, Anterior/Siguiente y Multivista 2x en iPad.
+- `EstadioTV/Sources/Views/Player/InAppWebPlayerSheet.swift` — HUD y mini-reproductor persistente para canales TDT web.
 
 ## Hoja de Ruta
 - [x] Fase 0: Setup de carpeta, `.gitignore`, `SPEC.md` y sistema de diseño (`ui-ux-pro-max`).
@@ -25,4 +29,4 @@
 - [x] Fase 2: Navegación nativa iPhone (`TabView`) + iPad (`NavigationSplitView`), vistas En Directo, Guía EPG, Favoritos y Ajustes.
 - [x] Fase 3: Reproductor Pro (reconexión automática, `AVAudioSession`, PiP, AirPlay, Zapping Rápido, Último Canal, Multivista 2x en iPad y caché EPG).
 - [x] Fase 4: Tests locales completos, auditoría App Store / HIG y limpieza.
-- [ ] Fase 5 (Solo bajo orden expresa): Sideload / GitHub público sanitizado.
+- [x] Fase 5 (Solo bajo orden expresa): Sideload / GitHub público sanitizado.

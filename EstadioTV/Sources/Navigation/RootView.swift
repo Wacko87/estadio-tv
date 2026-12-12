@@ -29,17 +29,20 @@ struct RootView: View {
 
     @State private var activeSection: AppSection = .live
     @State private var selectedCategoryID: String?
-    @State private var playbackRequest: PlaybackRequest?
-    @State private var isPlayerMinimized = false
-    @State private var playerController = StreamPlayerController()
+    @State private var playbackSession = PlaybackSession()
     @State private var showingServerSetup = false
-    @State private var webChannel: WebChannelTarget?
-    @State private var isWebMinimized = false
 
-    private struct WebChannelTarget: Identifiable {
-        let id = UUID()
-        let channel: TDTChannel
-        let url: URL
+    private let playerTransitionAnimation: Animation = .spring(response: 0.32, dampingFraction: 0.88)
+
+    private var webMinimizedBinding: Binding<Bool> {
+        Binding(
+            get: { playbackSession.isMinimized },
+            set: { minimized in
+                withAnimation(playerTransitionAnimation) {
+                    playbackSession.setWebMinimized(minimized)
+                }
+            }
+        )
     }
 
     var body: some View {
@@ -53,20 +56,17 @@ struct RootView: View {
             }
             .tint(EstadioTheme.liveRed)
 
-            if let playbackRequest, isPlayerMinimized {
+            if let playbackRequest = playbackSession.nativeRequest, playbackSession.isMinimized {
                 MiniPlayerView(
                     channelName: playbackRequest.displayName,
-                    controller: playerController,
+                    controller: playbackSession.playerController,
                     onExpand: {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-                            isPlayerMinimized = false
+                        withAnimation(playerTransitionAnimation) {
+                            playbackSession.expand()
                         }
                     },
                     onClose: {
-                        playerController.stop()
-                        LiveActivityManager.endCurrent()
-                        self.playbackRequest = nil
-                        isPlayerMinimized = false
+                        playbackSession.close()
                     }
                 )
                 .frame(maxWidth: horizontalSizeClass == .regular ? 360 : .infinity)
@@ -75,38 +75,34 @@ struct RootView: View {
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
 
-            if let playbackRequest, !isPlayerMinimized {
+            if let playbackRequest = playbackSession.nativeRequest, !playbackSession.isMinimized {
                 PlayerSheetView(
                     request: playbackRequest,
-                    primaryController: playerController,
+                    primaryController: playbackSession.playerController,
                     onMinimize: {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-                            isPlayerMinimized = true
+                        withAnimation(playerTransitionAnimation) {
+                            playbackSession.minimize()
                         }
                     },
                     onClose: {
-                        playerController.stop()
-                        LiveActivityManager.endCurrent()
-                        self.playbackRequest = nil
-                        isPlayerMinimized = false
+                        playbackSession.close()
                     }
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .zIndex(10)
             }
 
-            if let webChannel {
+            if let webChannel = playbackSession.webTarget {
                 InAppWebPlayerSheet(
                     channel: webChannel.channel,
                     url: webChannel.url,
-                    isMinimized: $isWebMinimized,
+                    isMinimized: webMinimizedBinding,
                     onClose: {
-                        self.webChannel = nil
-                        isWebMinimized = false
+                        playbackSession.close()
                     }
                 )
                 .transition(.move(edge: .bottom).combined(with: .opacity))
-                .zIndex(isWebMinimized ? 5 : 10)
+                .zIndex(playbackSession.isMinimized ? 5 : 10)
             }
         }
         .sheet(isPresented: $showingServerSetup) {
@@ -126,40 +122,18 @@ struct RootView: View {
     }
 
     private func openChannel(_ channel: LiveChannel, catchup: EPGProgram? = nil) {
-        webChannel = nil
-        isWebMinimized = false
-        let newReq = PlaybackRequest(channel: channel, catchupProgram: catchup)
-        if playbackRequest?.id != newReq.id {
-            playerController.stop()
-        }
-        playbackRequest = newReq
-        LiveActivityManager.startOrUpdate(channel: channel, program: catchup ?? store.currentProgram(for: channel.streamID))
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-            isPlayerMinimized = false
+        withAnimation(playerTransitionAnimation) {
+            playbackSession.play(
+                channel: channel,
+                catchup: catchup,
+                currentProgram: store.currentProgram(for: channel.streamID)
+            )
         }
     }
 
     private func openTDTChannel(_ channel: TDTChannel) {
-        if channel.isWebOnly, let webURL = channel.webURL {
-            playerController.stop()
-            LiveActivityManager.endCurrent()
-            playbackRequest = nil
-            isPlayerMinimized = false
-            webChannel = WebChannelTarget(channel: channel, url: webURL)
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-                isWebMinimized = false
-            }
-            return
-        }
-        webChannel = nil
-        isWebMinimized = false
-        let newReq = PlaybackRequest(tdtChannel: channel)
-        if playbackRequest?.id != newReq.id {
-            playerController.stop()
-        }
-        playbackRequest = newReq
-        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
-            isPlayerMinimized = false
+        withAnimation(playerTransitionAnimation) {
+            playbackSession.play(tdtChannel: channel)
         }
     }
 
